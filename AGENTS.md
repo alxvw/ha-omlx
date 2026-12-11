@@ -99,6 +99,10 @@ by the maintainer and works.
   re-normalizes the stored host at startup so legacy entries self-heal.
 - Diagnostics: keep minimal per maintainer preference. Whole-payload
   redaction (`api_key`, `owner_hash`) and non-finite sanitization only.
+- Chat model precedence: entry options (Chat model dropdown) > entry data
+  (Reconfigure field) > automatic (first loaded, else first discovered).
+  Reconfigure clears the options override so its field takes effect;
+  reauth preserves it. The dropdown always includes the configured model.
 - Bump `version` in `manifest.json` for runtime-affecting changes
   (patch = fixes, minor = features). Tests/docs/CI-only changes don't need it.
 
