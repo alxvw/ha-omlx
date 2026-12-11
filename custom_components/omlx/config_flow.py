@@ -4,10 +4,17 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 import voluptuous as vol
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
 from .const import CONF_API_KEY, CONF_HOST, CONF_PORT, DEFAULT_HOST, DEFAULT_PORT, DOMAIN
 from .coordinator import async_fetch_stats
@@ -20,9 +27,33 @@ DATA_SCHEMA = vol.Schema(
         vol.Required(CONF_PORT, default=DEFAULT_PORT): vol.All(
             vol.Coerce(int), vol.Range(min=1, max=65535)
         ),
-        vol.Optional(CONF_API_KEY, default=""): str,
+        vol.Optional(CONF_API_KEY, default=""): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        ),
     }
 )
+
+
+def normalize_host(value: str) -> str:
+    """Accept a host name, IP or pasted URL and return the host."""
+    value = value.strip()
+    if "://" not in value:
+        return value.rstrip("/")
+    return urlsplit(value).hostname or ""
+
+
+async def _async_validate(
+    hass: HomeAssistant, host: str, port: int, api_key: str
+) -> str | None:
+    """Return a translation error key, or None when the server answers."""
+    try:
+        await async_fetch_stats(hass, host, port, api_key)
+    except aiohttp.ClientResponseError as err:
+        return "invalid_auth" if err.status in (401, 403) else "cannot_connect"
+    except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+        _LOGGER.debug("Cannot connect to oMLX at %s:%s: %s", host, port, err)
+        return "cannot_connect"
+    return None
 
 
 class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -36,7 +67,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            host = user_input[CONF_HOST].strip()
+            host = normalize_host(user_input[CONF_HOST])
             port = user_input[CONF_PORT]
             api_key = user_input.get(CONF_API_KEY, "").strip()
 
@@ -45,22 +76,59 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 await self.async_set_unique_id(f"{host}:{port}")
                 self._abort_if_unique_id_configured()
-
-                try:
-                    await async_fetch_stats(self.hass, host, port, api_key)
-                except (aiohttp.ClientError, TimeoutError, ValueError) as err:
-                    _LOGGER.debug("Cannot connect to oMLX at %s:%s: %s", host, port, err)
-                    errors["base"] = "cannot_connect"
+                if error := await _async_validate(self.hass, host, port, api_key):
+                    errors["base"] = error
                 else:
                     return self.async_create_entry(
                         title=f"{host}:{port}",
-                        data={
-                            CONF_HOST: host,
-                            CONF_PORT: port,
-                            CONF_API_KEY: api_key,
-                        },
+                        data={CONF_HOST: host, CONF_PORT: port, CONF_API_KEY: api_key},
                     )
 
         return self.async_show_form(
             step_id="user", data_schema=DATA_SCHEMA, errors=errors
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        entry: ConfigEntry | None = self.hass.config_entries.async_get_entry(
+            self.context.get("entry_id", "")
+        )
+        if entry is None:
+            return self.async_abort(reason="reconfigure_failed")
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            host = normalize_host(user_input[CONF_HOST])
+            port = user_input[CONF_PORT]
+            api_key = user_input.get(CONF_API_KEY, "").strip()
+
+            if not host:
+                errors["base"] = "invalid_host"
+            else:
+                existing = self.hass.config_entries.async_entry_for_domain_unique_id(
+                    DOMAIN, f"{host}:{port}"
+                )
+                if existing is not None and existing.entry_id != entry.entry_id:
+                    return self.async_abort(reason="already_configured")
+                if error := await _async_validate(self.hass, host, port, api_key):
+                    errors["base"] = error
+                else:
+                    return self.async_update_reload_and_abort(
+                        entry,
+                        unique_id=f"{host}:{port}",
+                        title=f"{host}:{port}",
+                        data={CONF_HOST: host, CONF_PORT: port, CONF_API_KEY: api_key},
+                    )
+        else:
+            user_input = {
+                CONF_HOST: entry.data[CONF_HOST],
+                CONF_PORT: entry.data[CONF_PORT],
+                CONF_API_KEY: entry.data.get(CONF_API_KEY, ""),
+            }
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(DATA_SCHEMA, user_input),
+            errors=errors,
         )

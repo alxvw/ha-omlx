@@ -18,7 +18,12 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import OMLXDataUpdateCoordinator, human_bytes, value_at
+from .coordinator import (
+    OMLXDataUpdateCoordinator,
+    human_bytes,
+    human_count,
+    value_at,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -26,6 +31,8 @@ class OMLXSensorEntityDescription(SensorEntityDescription):
     """Sensor description carrying the dotted path into the stats payload."""
 
     path: str
+    scale_divisor: float = 1
+    list_count: bool = False
 
 
 SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
@@ -33,7 +40,10 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         key="total_tokens_served",
         name="Total tokens served",
         icon="mdi:counter",
+        native_unit_of_measurement="M tokens",
+        suggested_display_precision=3,
         state_class=SensorStateClass.TOTAL_INCREASING,
+        scale_divisor=1_000_000,
         path="total_tokens_served",
     ),
     OMLXSensorEntityDescription(
@@ -47,21 +57,30 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         key="total_prompt_tokens",
         name="Total prompt tokens",
         icon="mdi:text",
+        native_unit_of_measurement="M tokens",
+        suggested_display_precision=3,
         state_class=SensorStateClass.TOTAL_INCREASING,
+        scale_divisor=1_000_000,
         path="total_prompt_tokens",
     ),
     OMLXSensorEntityDescription(
         key="total_completion_tokens",
         name="Total completion tokens",
         icon="mdi:text",
+        native_unit_of_measurement="M tokens",
+        suggested_display_precision=3,
         state_class=SensorStateClass.TOTAL_INCREASING,
+        scale_divisor=1_000_000,
         path="total_completion_tokens",
     ),
     OMLXSensorEntityDescription(
         key="total_cached_tokens",
         name="Total cached tokens",
         icon="mdi:content-save",
+        native_unit_of_measurement="M tokens",
+        suggested_display_precision=3,
         state_class=SensorStateClass.TOTAL_INCREASING,
+        scale_divisor=1_000_000,
         path="total_cached_tokens",
     ),
     OMLXSensorEntityDescription(
@@ -97,6 +116,8 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         icon="mdi:timer-outline",
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.SECONDS,
+        suggested_unit_of_measurement=UnitOfTime.MINUTES,
+        suggested_display_precision=1,
         state_class=SensorStateClass.TOTAL_INCREASING,
         path="uptime_seconds",
     ),
@@ -135,6 +156,14 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         icon="mdi:clock-outline",
         state_class=SensorStateClass.MEASUREMENT,
         path="active_models.total_waiting_requests",
+    ),
+    OMLXSensorEntityDescription(
+        key="loaded_models",
+        name="Loaded models",
+        icon="mdi:cube-outline",
+        state_class=SensorStateClass.MEASUREMENT,
+        list_count=True,
+        path="active_models.models",
     ),
     OMLXSensorEntityDescription(
         key="memory_pressure_current",
@@ -290,11 +319,20 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
     @property
     def native_value(self) -> Any:
         """Return the value at this sensor's path."""
-        return value_at(self.coordinator.data or {}, self.entity_description.path)
+        value = value_at(self.coordinator.data or {}, self.entity_description.path)
+        if self.entity_description.list_count:
+            return len(value) if isinstance(value, list) else None
+        divisor = self.entity_description.scale_divisor
+        if divisor != 1 and isinstance(value, (int, float)) and not isinstance(value, bool):
+            return round(value / divisor, 6)
+        return value
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Expose a readable form of byte values next to the numeric state."""
-        if self.entity_description.device_class != SensorDeviceClass.DATA_SIZE:
-            return None
-        return {"human_readable": human_bytes(self.native_value)}
+        """Expose readable and raw forms next to the numeric state."""
+        if self.entity_description.device_class == SensorDeviceClass.DATA_SIZE:
+            return {"human_readable": human_bytes(self.native_value)}
+        if self.entity_description.scale_divisor != 1:
+            raw = value_at(self.coordinator.data or {}, self.entity_description.path)
+            return {"human_readable": human_count(raw), "raw_value": raw}
+        return None

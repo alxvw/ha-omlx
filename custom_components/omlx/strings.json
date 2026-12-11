@@ -9,14 +9,25 @@
           "port": "Port",
           "api_key": "API key (main key, optional if auth is disabled)"
         }
+      },
+      "reconfigure": {
+        "title": "Reconnect to oMLX",
+        "description": "Update the oMLX server address or API key.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "api_key": "API key (main key, optional if auth is disabled)"
+        }
       }
     },
     "error": {
       "cannot_connect": "Could not reach oMLX. Check the host, port and API key.",
-      "invalid_host": "Enter a valid host name or IP address."
+      "invalid_host": "Enter a valid host name or IP address.",
+      "invalid_auth": "Authentication failed. Check the oMLX API key."
     },
     "abort": {
-      "already_configured": "This oMLX server is already configured."
+      "already_configured": "This oMLX server is already configured.",
+      "reconfigure_failed": "Could not load the entry to reconfigure."
     }
   }
 }

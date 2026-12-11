@@ -30,7 +30,7 @@ entry, so it survives restarts.
 
 ## Entities
 
-One device per configured server, with 31 sensors:
+One device per configured server, with 32 sensors:
 
 - Current **session** (counters reset when the oMLX process restarts): requests,
   total tokens served, prompt/completion/cached tokens, cache efficiency,
@@ -46,6 +46,10 @@ poll.
 Memory and cache values are numeric byte sensors, so they graph normally in
 Home Assistant. They suggest a GiB display unit and also expose a
 `human_readable` attribute (e.g. `209.27 MB`, `116.89 GB`).
+
+Token counters are numeric in millions of tokens (`M tokens`, graphable) with
+`human_readable` (auto K/M) and exact `raw_value` attributes. Uptime is stored
+in seconds but suggested for display in minutes.
 
 ## Readable values with graphs
 
@@ -68,6 +72,9 @@ A History Graph card on the same numeric entity keeps the graph.
 ## Notes
 
 - The stats endpoint requires the **main** API key; sub keys return 401.
+- Home Assistant stores config-entry secrets in `.storage/core.config_entries`
+  as plain text (standard for all integrations). The key is masked in the UI;
+  protect your config directory and backups.
 - `cache_efficiency` is passed through exactly as oMLX reports it.
 - Only `http://` is supported; put oMLX on localhost or behind your own proxy.
 - The icon is the oMLX glyph from [jundot/omlx](https://github.com/jundot/omlx),

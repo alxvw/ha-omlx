@@ -31,6 +31,12 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 
+def base_url(host: str, port: int) -> str:
+    """Return the server base URL, bracketing IPv6 hosts."""
+    netloc = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    return f"http://{netloc}:{port}"
+
+
 async def async_fetch_stats(
     hass: HomeAssistant,
     host: str,
@@ -39,7 +45,7 @@ async def async_fetch_stats(
     scope: str = "session",
 ) -> dict[str, Any]:
     """Fetch one stats payload from an oMLX server."""
-    url = f"http://{host}:{port}{STATS_PATH}?scope={scope}"
+    url = f"{base_url(host, port)}{STATS_PATH}?scope={scope}"
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     session = async_get_clientsession(hass)
 
@@ -83,6 +89,16 @@ def human_bytes(value: Any) -> Any:
     return f"{sign}{size:.0f} {unit}" if unit == "B" else f"{sign}{size:.2f} {unit}"
 
 
+def human_count(value: Any) -> Any:
+    """Abbreviate a large count with K or M."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return value
+    for unit, size in (("M", 1_000_000), ("K", 1_000)):
+        if abs(value) >= size:
+            return f"{value / size:.2f} {unit}"
+    return f"{value:.0f}"
+
+
 def normalize_interval(value: Any) -> int:
     """Clamp a stored or entered interval to the supported range."""
     try:
@@ -108,13 +124,14 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             name=entry.title,
             manufacturer="oMLX",
             model="oMLX server",
-            configuration_url=f"http://{self.host}:{self.port}/admin",
+            configuration_url=f"{base_url(self.host, self.port)}/admin",
         )
         super().__init__(
             hass,
             logger=_LOGGER,
             name=f"{DOMAIN} {self.host}:{self.port}",
             update_interval=timedelta(seconds=interval),
+            always_update=False,
         )
 
     async def _async_update_data(self) -> dict[str, Any]:
@@ -126,6 +143,12 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.hass, self.host, self.port, self.api_key, scope="alltime"
                 ),
             )
+        except aiohttp.ClientResponseError as err:
+            if err.status in (401, 403):
+                raise UpdateFailed(
+                    "Authentication failed; check the oMLX API key"
+                ) from err
+            raise UpdateFailed(f"Error fetching oMLX stats: {err}") from err
         except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             raise UpdateFailed(f"Error fetching oMLX stats: {err}") from err
         data["alltime"] = alltime
