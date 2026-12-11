@@ -28,6 +28,10 @@ ACTION_TIMEOUT = 30
 # instead of on every poll, to halve request load on low-power hardware.
 ALLTIME_REFRESH_INTERVAL = 300
 
+# The models endpoint returns a large payload (full per-model details) and
+# the discovered set changes rarely, so the count refreshes hourly.
+MODELS_REFRESH_INTERVAL = 3600
+
 # While the server is unreachable: for the first
 # UNREACHABLE_GRACE_INTERVAL seconds, keep probing at the configured
 # interval (but at most every UNREACHABLE_PROBE_INTERVAL seconds); after

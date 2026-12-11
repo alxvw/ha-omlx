@@ -506,6 +506,23 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
             await coord._async_update_data()
         self.assertEqual(coord.update_interval, timedelta(seconds=30))
 
+    async def test_models_refresh_hourly(self) -> None:
+        coord = self._make_coordinator()
+        await coord._async_update_data()
+        self.calls.clear()
+        # 301 s later: all-time is due, the hourly models count is not.
+        coord._models_fetched_at = time.monotonic() - 301
+        coord._alltime_fetched_at = time.monotonic() - 301
+        await coord._async_update_data()
+        self.assertNotIn(("json", "/admin/api/models"), self.calls)
+        self.assertIn(("stats", "alltime"), self.calls)
+        # 3601 s later: models due again.
+        self.calls.clear()
+        coord._models_fetched_at = time.monotonic() - 3601
+        coord._alltime_fetched_at = time.monotonic() - 3601
+        await coord._async_update_data()
+        self.assertIn(("json", "/admin/api/models"), self.calls)
+
     async def test_alltime_stale_fallback(self) -> None:
         coord = self._make_coordinator()
         await coord._async_update_data()

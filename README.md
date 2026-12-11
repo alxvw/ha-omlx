@@ -74,8 +74,8 @@ One device per configured server, with 36 sensors:
   instead.
 
 Device-info sensors (chip, GPU cores, total memory) are fetched once;
-the discovered-models count refreshes every 5 minutes alongside the
-all-time stats.
+the discovered-models count refreshes hourly (the models endpoint returns
+a large payload and the set changes rarely).
 
 If a poll fails, entities go unavailable and recover on the next successful
 poll.

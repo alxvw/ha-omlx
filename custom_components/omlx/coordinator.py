@@ -33,6 +33,7 @@ from .const import (
     MAX_UPDATE_INTERVAL,
     MIN_UPDATE_INTERVAL,
     MODELS_PATH,
+    MODELS_REFRESH_INTERVAL,
     REQUEST_TIMEOUT,
     STATS_PATH,
     UNREACHABLE_GRACE_INTERVAL,
@@ -321,7 +322,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         device_due = self._device_info_data is None and (
             now - self._device_info_fetched_at >= ALLTIME_REFRESH_INTERVAL
         )
-        models_due = now - self._models_fetched_at >= ALLTIME_REFRESH_INTERVAL
+        models_due = now - self._models_fetched_at >= MODELS_REFRESH_INTERVAL
 
         fetches: list[tuple[str, Any]] = [
             (
