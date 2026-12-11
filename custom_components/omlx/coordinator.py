@@ -206,7 +206,9 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             name=entry.title,
             manufacturer="oMLX",
             model="oMLX server",
-            configuration_url=f"{base_url(self.host, self.port, self.use_https)}/admin",
+            configuration_url=(
+                f"{base_url(self.host, self.port, self.use_https)}/admin"
+            ),
         )
         super().__init__(
             hass,
@@ -253,10 +255,11 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Back off the poll interval after a failed fetch.
 
         For the first UNREACHABLE_GRACE_INTERVAL seconds of an outage,
-        keep probing at max(configured interval, UNREACHABLE_PROBE_
-        INTERVAL). After that, double the probe interval per failure,
-        capped at UNREACHABLE_MAX_PROBE_INTERVAL (or the configured
-        interval if longer, so probing never speeds up).
+        keep probing at max(configured interval,
+        UNREACHABLE_PROBE_INTERVAL). After that, double the probe
+        interval per failure, capped at UNREACHABLE_MAX_PROBE_INTERVAL
+        (or the configured interval if longer, so probing never speeds
+        up).
         """
         now = time.monotonic()
         if self._failure_since is None:
