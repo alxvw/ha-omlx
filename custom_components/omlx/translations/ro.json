@@ -1,0 +1,51 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Conectează-te la oMLX",
+        "description": "Adaugă un server oMLX pentru a-i monitoriza statisticile de servire.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "api_key": "Cheie API (cheie principală, opțională dacă autentificarea este dezactivată)",
+          "use_https": "Utilizează HTTPS",
+          "verify_ssl": "Verifică certificatul SSL"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconectează-te la oMLX",
+        "description": "Actualizează adresa sau cheia API a serverului oMLX.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "api_key": "Cheie API (cheie principală, opțională dacă autentificarea este dezactivată)",
+          "use_https": "Utilizează HTTPS",
+          "verify_ssl": "Verifică certificatul SSL"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reautentifică oMLX",
+        "description": "Cheia API pentru acest server oMLX nu mai funcționează. Introdu cheia principală actuală.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "api_key": "Cheie API (cheie principală, opțională dacă autentificarea este dezactivată)",
+          "use_https": "Utilizează HTTPS",
+          "verify_ssl": "Verifică certificatul SSL"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Nu s-a putut contacta oMLX. Verifică gazda, portul și cheia API.",
+      "invalid_host": "Introdu un nume de gazdă sau o adresă IP validă.",
+      "invalid_auth": "Autentificare eșuată. Verifică cheia API pentru oMLX."
+    },
+    "abort": {
+      "already_configured": "Acest server oMLX este deja configurat.",
+      "reconfigure_failed": "Nu s-a putut încărca intrarea pentru reconfigurare.",
+      "reconfigure_successful": "Reconfigurare realizată cu succes.",
+      "reauth_failed": "Nu s-a putut încărca intrarea pentru reautentificare.",
+      "reauth_successful": "Reautentificare realizată cu succes."
+    }
+  }
+}
