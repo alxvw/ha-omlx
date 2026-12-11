@@ -41,7 +41,7 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         name="Total tokens served",
         icon="mdi:counter",
         native_unit_of_measurement="M tokens",
-        suggested_display_precision=3,
+        suggested_display_precision=2,
         state_class=SensorStateClass.TOTAL_INCREASING,
         scale_divisor=1_000_000,
         path="total_tokens_served",
@@ -58,7 +58,7 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         name="Total prompt tokens",
         icon="mdi:text",
         native_unit_of_measurement="M tokens",
-        suggested_display_precision=3,
+        suggested_display_precision=2,
         state_class=SensorStateClass.TOTAL_INCREASING,
         scale_divisor=1_000_000,
         path="total_prompt_tokens",
@@ -68,7 +68,7 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         name="Total completion tokens",
         icon="mdi:text",
         native_unit_of_measurement="M tokens",
-        suggested_display_precision=3,
+        suggested_display_precision=2,
         state_class=SensorStateClass.TOTAL_INCREASING,
         scale_divisor=1_000_000,
         path="total_completion_tokens",
@@ -78,7 +78,7 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         name="Total cached tokens",
         icon="mdi:content-save",
         native_unit_of_measurement="M tokens",
-        suggested_display_precision=3,
+        suggested_display_precision=2,
         state_class=SensorStateClass.TOTAL_INCREASING,
         scale_divisor=1_000_000,
         path="total_cached_tokens",
@@ -264,6 +264,16 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
     ),
 )
 
+# Token counters are scaled to millions for display (unit "M tokens").
+_TOKEN_KEYS = frozenset(
+    {
+        "total_tokens_served",
+        "total_prompt_tokens",
+        "total_completion_tokens",
+        "total_cached_tokens",
+    }
+)
+
 # Cumulative counterparts of the traffic/performance counters.
 _ALLTIME_KEYS = frozenset(
     {
@@ -317,12 +327,20 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
         self._attr_device_info = coordinator.device_info
 
     @property
+    def _scale_divisor(self) -> float:
+        """Divisor for token counters, derived from the key as a fallback."""
+        if self.entity_description.scale_divisor != 1:
+            return self.entity_description.scale_divisor
+        base_key = self.entity_description.key.removeprefix("alltime_")
+        return 1_000_000 if base_key in _TOKEN_KEYS else 1
+
+    @property
     def native_value(self) -> Any:
         """Return the value at this sensor's path."""
         value = value_at(self.coordinator.data or {}, self.entity_description.path)
         if self.entity_description.list_count:
             return len(value) if isinstance(value, list) else None
-        divisor = self.entity_description.scale_divisor
+        divisor = self._scale_divisor
         if divisor != 1 and isinstance(value, (int, float)) and not isinstance(value, bool):
             return round(value / divisor, 6)
         return value
@@ -332,7 +350,7 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
         """Expose readable and raw forms next to the numeric state."""
         if self.entity_description.device_class == SensorDeviceClass.DATA_SIZE:
             return {"human_readable": human_bytes(self.native_value)}
-        if self.entity_description.scale_divisor != 1:
+        if self._scale_divisor != 1:
             raw = value_at(self.coordinator.data or {}, self.entity_description.path)
             return {"human_readable": human_count(raw), "raw_value": raw}
         return None
