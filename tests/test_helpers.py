@@ -285,26 +285,24 @@ def _install_stubs() -> None:
     number_pkg.NumberMode = NumberMode
     number_pkg.NumberEntityDescription = NumberEntityDescription
 
-    text_pkg = _stub_module("homeassistant.components.text")
+    select_pkg = _stub_module("homeassistant.components.select")
 
-    class TextMode:
-        TEXT = "text"
+    class SelectMode:
+        DROPDOWN = "dropdown"
 
     @dataclass(frozen=True, kw_only=True)
-    class TextEntityDescription:
+    class SelectEntityDescription:
         key: str = ""
         name: str | None = None
         icon: str | None = None
         mode: object = None
 
-    class TextEntity:
-        @property
-        def native_value(self):
-            return self._attr_native_value
+    class SelectEntity:
+        pass
 
-    text_pkg.TextEntity = TextEntity
-    text_pkg.TextEntityDescription = TextEntityDescription
-    text_pkg.TextMode = TextMode
+    select_pkg.SelectEntity = SelectEntity
+    select_pkg.SelectEntityDescription = SelectEntityDescription
+    select_pkg.SelectMode = SelectMode
 
     entity_platform = _stub_module("homeassistant.helpers.entity_platform")
     entity_platform.AddEntitiesCallback = object
@@ -1435,23 +1433,26 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(coord.conversation_model(), "configured-1")
 
 
-class TextEntityTests(unittest.IsolatedAsyncioTestCase):
-    """Chat model text entity initialization and set-value wiring."""
+class SelectEntityTests(unittest.IsolatedAsyncioTestCase):
+    """Chat model dropdown options, selection and dedup."""
 
     @classmethod
     def setUpClass(cls) -> None:
-        from custom_components.omlx import text as text_module
+        from custom_components.omlx import select as select_module
 
-        cls.text = text_module
+        cls.select_module = select_module
 
-    def _make(self, chat_model="m1", options=None):
-        coord = types.SimpleNamespace(
-            chat_model=chat_model,
-            device_info={},
-            last_update_success=True,
+    def _make(self, chat_model="", options=None, data=None, model_ids=None):
+        coord = coord_module.OMLXDataUpdateCoordinator.__new__(
+            coord_module.OMLXDataUpdateCoordinator
         )
+        coord.chat_model = chat_model
+        coord.data = data or {}
+        coord._model_ids = model_ids or []
+        coord.device_info = {}
+        coord.last_update_success = True
         entry = types.SimpleNamespace(entry_id="e1", options=options or {})
-        ent = self.text.OMLXChatModelText(coord, entry)
+        ent = self.select_module.OMLXChatModelSelect(coord, entry)
         self.writes: list[int] = []
         ent.async_write_ha_state = lambda: self.writes.append(1)
         self.updates: list[tuple] = []
@@ -1464,33 +1465,39 @@ class TextEntityTests(unittest.IsolatedAsyncioTestCase):
         )
         return ent, coord
 
-    def test_init_from_coordinator(self) -> None:
-        ent, _ = self._make("m1")
-        self.assertEqual(ent.native_value, "m1")
+    def test_options_auto_loaded_then_discovered(self) -> None:
+        ent, _ = self._make(
+            data={"active_models": {"models": [{"id": "loaded-1"}]}},
+            model_ids=["disc-1", "loaded-1"],
+        )
+        self.assertEqual(ent.options, ["auto", "loaded-1", "disc-1"])
+        self.assertEqual(ent.current_option, "auto")
 
-    async def test_set_value_persists_and_applies(self) -> None:
+    def test_current_option_configured(self) -> None:
+        ent, _ = self._make(chat_model="m1")
+        self.assertEqual(ent.current_option, "m1")
+
+    async def test_select_option_persists_and_applies(self) -> None:
         ent, coord = self._make("m1", options={"update_interval": 30})
-        await ent.async_set_value("  m2  ")
+        await ent.async_select_option("m2")
         self.assertEqual(coord.chat_model, "m2")
-        self.assertEqual(ent.native_value, "m2")
         self.assertEqual(
             self.updates[0][1], {"update_interval": 30, "chat_model": "m2"}
         )
-        self.assertEqual(len(self.writes), 1)
-        await ent.async_set_value("   ")
+        await ent.async_select_option("auto")
         self.assertEqual(coord.chat_model, "")
-        self.assertEqual(ent.native_value, "")
+        self.assertEqual(ent.current_option, "auto")
 
     def test_dedup_skips_unchanged_writes(self) -> None:
-        ent, coord = self._make("m1")
+        ent, coord = self._make(
+            "m1", data={"active_models": {"models": []}}
+        )
         ent._handle_coordinator_update()
         ent._handle_coordinator_update()
         self.assertEqual(len(self.writes), 1)
         coord.chat_model = "m2"
         ent._handle_coordinator_update()
         self.assertEqual(len(self.writes), 2)
-        self.assertEqual(ent.native_value, "m2")
-
 
 if __name__ == "__main__":
     unittest.main()

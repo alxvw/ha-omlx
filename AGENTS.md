@@ -11,13 +11,15 @@ CI or live-server checks.
 
 ```
 custom_components/omlx/
-  __init__.py     setup/unload, PLATFORMS = sensor + number + button
+  __init__.py     setup/unload, PLATFORMS = sensor+number+button+conversation+select
   const.py        domain, config keys, defaults/throttles/backoff constants
   coordinator.py  API client, host parsing, data coordinator, helpers
   config_flow.py  setup / reconfigure / reauth flows
   sensor.py       36 sensors (28 base + 8 all-time)
   number.py       2 poll-interval entities (idle / model-loaded)
   button.py       5 admin action buttons (see warning below)
+  conversation.py conversation agent (HA ChatLog API, tool calling)
+  select.py       chat-model dropdown (auto / loaded / discovered models)
   diagnostics.py  minimal: redacted config + stats only (keep it minimal)
   strings.json    canonical English source strings
   translations/   en.json (runtime copy of strings.json) + de/es/fr/it/nl/ro

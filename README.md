@@ -108,9 +108,9 @@ The device also exposes a conversation agent backed by the oMLX server's
 OpenAI-compatible `/v1/chat/completions` endpoint. Select it in Assist
 settings. By default it uses the first loaded model (or the first
 discovered model if none is loaded); set a specific model in the
-**Chat model** field under **Reconfigure**, or change it any time via the
-**Chat model** text entity on the device page (leave blank for automatic;
-the text entity value takes precedence once used).
+**Chat model** field under **Reconfigure**, or change it any time with the
+**Chat model** dropdown on the device page (choose `auto` for automatic;
+the dropdown value takes precedence once used).
 Tool calling uses Home Assistant's LLM API — expose
 entities in **Settings → Voice assistants → Expose entities** to let the
 agent control them. Attachments are not sent to the model. Requires
