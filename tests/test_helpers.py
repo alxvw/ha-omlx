@@ -62,6 +62,25 @@ def _install_stubs() -> None:
     exceptions.ConfigEntryAuthFailed = ConfigEntryAuthFailed
     exceptions.HomeAssistantError = HomeAssistantError
 
+    _stub_module("homeassistant.components")
+    diagnostics_pkg = _stub_module("homeassistant.components.diagnostics")
+
+    def _async_redact_data(data, to_redact):
+        if isinstance(data, list):
+            return [_async_redact_data(item, to_redact) for item in data]
+        if isinstance(data, dict):
+            return {
+                key: (
+                    "**REDACTED**"
+                    if key in to_redact
+                    else _async_redact_data(value, to_redact)
+                )
+                for key, value in data.items()
+            }
+        return data
+
+    diagnostics_pkg.async_redact_data = _async_redact_data
+
     _stub_module("homeassistant.helpers")
     aiohttp_client = _stub_module("homeassistant.helpers.aiohttp_client")
     aiohttp_client.async_get_clientsession = lambda hass: None
@@ -349,6 +368,51 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         data = await coord._async_update_data()
         self.assertIsNone(data["device_info"])
         self.assertIsNone(data["models_total"])
+
+
+class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_redacts_and_includes_coordinator_health(self) -> None:
+        from custom_components.omlx import diagnostics as diag_module
+
+        coord = types.SimpleNamespace(
+            data={"device_info": {"owner_hash": "abc"}, "models_total": 10},
+            last_update_success=False,
+            _consecutive_failures=3,
+            update_interval=timedelta(seconds=60),
+        )
+        hass = types.SimpleNamespace(data={"omlx": {"e1": coord}})
+        entry = types.SimpleNamespace(
+            entry_id="e1",
+            data={
+                "host": "h",
+                "port": 8000,
+                "api_key": "secret",
+                "owner_hash": "xyz",
+            },
+        )
+        out = await diag_module.async_get_config_entry_diagnostics(hass, entry)
+        self.assertEqual(out["config_entry"]["api_key"], "**REDACTED**")
+        self.assertEqual(out["config_entry"]["owner_hash"], "**REDACTED**")
+        self.assertEqual(
+            out["stats"]["device_info"]["owner_hash"], "**REDACTED**"
+        )
+        self.assertEqual(
+            out["coordinator"],
+            {
+                "last_update_success": False,
+                "consecutive_failures": 3,
+                "poll_interval_seconds": 60.0,
+            },
+        )
+
+    async def test_missing_coordinator(self) -> None:
+        from custom_components.omlx import diagnostics as diag_module
+
+        hass = types.SimpleNamespace(data={})
+        entry = types.SimpleNamespace(entry_id="e1", data={"host": "h"})
+        out = await diag_module.async_get_config_entry_diagnostics(hass, entry)
+        self.assertEqual(out["stats"], {})
+        self.assertEqual(out["coordinator"], {})
 
 
 if __name__ == "__main__":
