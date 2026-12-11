@@ -417,6 +417,8 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if alltime_due:
             alltime_result = by_label["alltime"]
             if isinstance(alltime_result, BaseException):
+                if isinstance(alltime_result, asyncio.CancelledError):
+                    raise alltime_result
                 if isinstance(alltime_result, aiohttp.ClientResponseError) and (
                     alltime_result.status in (401, 403)
                 ):
