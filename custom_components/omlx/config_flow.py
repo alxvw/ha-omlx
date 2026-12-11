@@ -46,12 +46,31 @@ DATA_SCHEMA = vol.Schema(
 )
 
 
-def normalize_host(value: str) -> str:
-    """Accept a host name, IP or pasted URL and return the host."""
+def parse_host_port(value: str) -> tuple[str, int | None]:
+    """Split a pasted host, host:port, or URL into (host, port or None)."""
     value = str(value).strip()
-    if "://" not in value:
-        return value.rstrip("/")
-    return urlsplit(value).hostname or ""
+    if "://" in value:
+        parsed = urlsplit(value)
+        try:
+            return parsed.hostname or "", parsed.port
+        except ValueError:
+            return parsed.hostname or "", None
+
+    value = value.split("/", 1)[0]
+    if value.startswith("[") and "]" in value:
+        host, _, rest = value[1:].partition("]")
+        port = rest[1:] if rest.startswith(":") else ""
+        return host, int(port) if port.isdigit() else None
+    if value.count(":") == 1:
+        host, _, port = value.partition(":")
+        if port.isdigit() and host:
+            return host, int(port)
+    return value, None
+
+
+def normalize_host(value: str) -> str:
+    """Accept a host name, IP or pasted URL and return just the host."""
+    return parse_host_port(value)[0]
 
 
 async def _async_validate(
@@ -92,8 +111,10 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            host = normalize_host(user_input[CONF_HOST])
+            host, url_port = parse_host_port(user_input[CONF_HOST])
             port = user_input[CONF_PORT]
+            if url_port is not None and port == DEFAULT_PORT:
+                port = url_port
             api_key = str(user_input.get(CONF_API_KEY, "")).strip()
             use_https = bool(user_input.get(CONF_USE_HTTPS, False))
             verify_ssl = bool(user_input.get(CONF_VERIFY_SSL, True))
@@ -148,8 +169,10 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
         form_shown = getattr(self, "_reconfigure_form_shown", False)
         if user_input is not None and form_shown:
             suggested = user_input
-            host = normalize_host(user_input[CONF_HOST])
+            host, url_port = parse_host_port(user_input[CONF_HOST])
             port = user_input[CONF_PORT]
+            if url_port is not None and port == DEFAULT_PORT:
+                port = url_port
             api_key = str(user_input.get(CONF_API_KEY, "")).strip()
             use_https = bool(user_input.get(CONF_USE_HTTPS, False))
             verify_ssl = bool(user_input.get(CONF_VERIFY_SSL, True))
@@ -213,8 +236,10 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             suggested = user_input
-            host = normalize_host(user_input[CONF_HOST])
+            host, url_port = parse_host_port(user_input[CONF_HOST])
             port = user_input[CONF_PORT]
+            if url_port is not None and port == DEFAULT_PORT:
+                port = url_port
             api_key = str(user_input.get(CONF_API_KEY, "")).strip()
             use_https = bool(user_input.get(CONF_USE_HTTPS, False))
             verify_ssl = bool(user_input.get(CONF_VERIFY_SSL, True))

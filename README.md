@@ -35,7 +35,8 @@ Last tested on **oMLX 0.8.6rc1**.
    - Or copy `custom_components/omlx` into `config/custom_components/`
      manually.
 2. **Settings → Devices & services → Add integration → oMLX**.
-3. Enter the server host (default `127.0.0.1`), port (default `8000`) and the
+3. Enter the server host (default `127.0.0.1`; a pasted URL or `host:port`
+   is accepted too), port (default `8000`) and the
    **main** oMLX API key. Leave the key empty if authentication is disabled.
    The key is stored by Home Assistant in its config entry, not in this repo.
 

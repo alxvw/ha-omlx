@@ -361,7 +361,9 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """Expose readable and raw forms next to the numeric state."""
         if self.entity_description.device_class == SensorDeviceClass.DATA_SIZE:
-            readable = human_bytes(self.native_value)
+            # Byte sensors are unscaled, so the raw value is the native value.
+            raw = value_at(self.coordinator.data or {}, self.entity_description.path)
+            readable = human_bytes(raw)
             return {"human_readable": readable} if readable is not None else None
         if self._scale_divisor != 1:
             raw = value_at(self.coordinator.data or {}, self.entity_description.path)
