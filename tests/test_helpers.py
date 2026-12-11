@@ -193,6 +193,9 @@ def _install_stubs() -> None:
     class ConversationEntity:
         pass
 
+    class ConversationEntityFeature:
+        CONTROL = 1
+
     class ConverseError(Exception):
         def as_conversation_result(self):
             return {"type": "error_result", "speech": str(self)}
@@ -204,6 +207,7 @@ def _install_stubs() -> None:
     conversation_module.AssistantContent = AssistantContent
     conversation_module.ChatLog = ChatLog
     conversation_module.ConversationEntity = ConversationEntity
+    conversation_module.ConversationEntityFeature = ConversationEntityFeature
     conversation_module.ConverseError = ConverseError
     conversation_module.SystemContent = SystemContent
     conversation_module.ToolResultContent = ToolResultContent
@@ -759,6 +763,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
                 "api_key": "k",
                 "use_https": True,
                 "verify_ssl": False,
+                "chat_model": "",
             },
         )
         self.assertEqual(self.calls, [("proxy.local", 8443, "k", True, False)])
@@ -1234,6 +1239,15 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(called[0].tool_args, {"entity_id": "light.kitchen"})
         self.assertEqual(called[0].id, "call-1")
 
+    def test_control_feature_enabled(self) -> None:
+        feature = sys.modules[
+            "homeassistant.components.conversation"
+        ].ConversationEntityFeature
+        self.assertEqual(
+            self.conv.OMLXConversationEntity._attr_supported_features,
+            feature.CONTROL,
+        )
+
     async def test_no_model_available(self) -> None:
         class FakeCoordinator:
             def conversation_model(self):
@@ -1326,6 +1340,7 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
         coord = coord_module.OMLXDataUpdateCoordinator.__new__(
             coord_module.OMLXDataUpdateCoordinator
         )
+        coord.chat_model = ""
         coord.data = {"active_models": {"models": [{"id": "loaded-1"}]}}
         coord._model_ids = ["disc-1"]
         self.assertEqual(coord.conversation_model(), "loaded-1")
@@ -1333,6 +1348,8 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(coord.conversation_model(), "disc-1")
         coord._model_ids = []
         self.assertIsNone(coord.conversation_model())
+        coord.chat_model = "configured-1"
+        self.assertEqual(coord.conversation_model(), "configured-1")
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ from homeassistant.components.conversation import (
     AssistantContent,
     ChatLog,
     ConversationEntity,
+    ConversationEntityFeature,
     SystemContent,
     ToolResultContent,
     UserContent,
@@ -143,6 +144,7 @@ class OMLXConversationEntity(CoordinatorEntity, ConversationEntity):
 
     _attr_has_entity_name = True
     _attr_name = "Conversation"
+    _attr_supported_features = ConversationEntityFeature.CONTROL
 
     def __init__(
         self, coordinator: OMLXDataUpdateCoordinator, entry: ConfigEntry

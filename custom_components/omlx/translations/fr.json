@@ -9,7 +9,8 @@
           "port": "Port",
           "api_key": "Clé API (clé principale, facultatif si l'authentification est désactivée)",
           "use_https": "Utiliser HTTPS",
-          "verify_ssl": "Vérifier le certificat SSL"
+          "verify_ssl": "Vérifier le certificat SSL",
+          "chat_model": "Modèle de chat (vide = automatique)"
         }
       },
       "reconfigure": {
@@ -20,7 +21,8 @@
           "port": "Port",
           "api_key": "Clé API (clé principale, facultatif si l'authentification est désactivée)",
           "use_https": "Utiliser HTTPS",
-          "verify_ssl": "Vérifier le certificat SSL"
+          "verify_ssl": "Vérifier le certificat SSL",
+          "chat_model": "Modèle de chat (vide = automatique)"
         }
       },
       "reauth_confirm": {
@@ -31,7 +33,8 @@
           "port": "Port",
           "api_key": "Clé API (clé principale, facultatif si l'authentification est désactivée)",
           "use_https": "Utiliser HTTPS",
-          "verify_ssl": "Vérifier le certificat SSL"
+          "verify_ssl": "Vérifier le certificat SSL",
+          "chat_model": "Modèle de chat (vide = automatique)"
         }
       }
     },

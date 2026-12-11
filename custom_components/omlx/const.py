@@ -7,6 +7,7 @@ CONF_PORT = "port"
 CONF_API_KEY = "api_key"
 CONF_USE_HTTPS = "use_https"
 CONF_VERIFY_SSL = "verify_ssl"
+CONF_CHAT_MODEL = "chat_model"
 CONF_UPDATE_INTERVAL = "update_interval"
 CONF_LOADED_UPDATE_INTERVAL = "loaded_update_interval"
 

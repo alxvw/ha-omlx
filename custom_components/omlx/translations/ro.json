@@ -9,7 +9,8 @@
           "port": "Port",
           "api_key": "Cheie API (cheie principală, opțională dacă autentificarea este dezactivată)",
           "use_https": "Utilizează HTTPS",
-          "verify_ssl": "Verifică certificatul SSL"
+          "verify_ssl": "Verifică certificatul SSL",
+          "chat_model": "Model de chat (gol = automat)"
         }
       },
       "reconfigure": {
@@ -20,7 +21,8 @@
           "port": "Port",
           "api_key": "Cheie API (cheie principală, opțională dacă autentificarea este dezactivată)",
           "use_https": "Utilizează HTTPS",
-          "verify_ssl": "Verifică certificatul SSL"
+          "verify_ssl": "Verifică certificatul SSL",
+          "chat_model": "Model de chat (gol = automat)"
         }
       },
       "reauth_confirm": {
@@ -31,7 +33,8 @@
           "port": "Port",
           "api_key": "Cheie API (cheie principală, opțională dacă autentificarea este dezactivată)",
           "use_https": "Utilizează HTTPS",
-          "verify_ssl": "Verifică certificatul SSL"
+          "verify_ssl": "Verifică certificatul SSL",
+          "chat_model": "Model de chat (gol = automat)"
         }
       }
     },

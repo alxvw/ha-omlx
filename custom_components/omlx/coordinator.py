@@ -23,6 +23,7 @@ from .const import (
     ALLTIME_REFRESH_INTERVAL,
     CHAT_TIMEOUT,
     CONF_API_KEY,
+    CONF_CHAT_MODEL,
     CONF_HOST,
     CONF_LOADED_UPDATE_INTERVAL,
     CONF_PORT,
@@ -200,6 +201,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.api_key: str = entry.data.get(CONF_API_KEY, "")
         self.use_https: bool = bool(entry.data.get(CONF_USE_HTTPS, False))
         self.verify_ssl: bool = bool(entry.data.get(CONF_VERIFY_SSL, True))
+        self.chat_model: str = str(entry.data.get(CONF_CHAT_MODEL, "") or "").strip()
         # -inf so the first poll is always due, even on a host that booted
         # moments ago (monotonic() can be < ALLTIME_REFRESH_INTERVAL then).
         self._alltime_data: dict[str, Any] | None = None
@@ -291,7 +293,9 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._models_fetched_at = float("-inf")
 
     def conversation_model(self) -> str | None:
-        """Model id for chat: first loaded model, else first discovered."""
+        """Chat model id: configured model, else first loaded/discovered."""
+        if self.chat_model:
+            return self.chat_model
         data = self.data or {}
         active = data.get("active_models")
         models = active.get("models") if isinstance(active, dict) else None

@@ -9,7 +9,8 @@
           "port": "Porta",
           "api_key": "Chiave API (chiave principale, facoltativa se l'autenticazione è disabilitata)",
           "use_https": "Usa HTTPS",
-          "verify_ssl": "Verifica certificato SSL"
+          "verify_ssl": "Verifica certificato SSL",
+          "chat_model": "Modello chat (vuoto = automatico)"
         }
       },
       "reconfigure": {
@@ -20,7 +21,8 @@
           "port": "Porta",
           "api_key": "Chiave API (chiave principale, facoltativa se l'autenticazione è disabilitata)",
           "use_https": "Usa HTTPS",
-          "verify_ssl": "Verifica certificato SSL"
+          "verify_ssl": "Verifica certificato SSL",
+          "chat_model": "Modello chat (vuoto = automatico)"
         }
       },
       "reauth_confirm": {
@@ -31,7 +33,8 @@
           "port": "Porta",
           "api_key": "Chiave API (chiave principale, facoltativa se l'autenticazione è disabilitata)",
           "use_https": "Usa HTTPS",
-          "verify_ssl": "Verifica certificato SSL"
+          "verify_ssl": "Verifica certificato SSL",
+          "chat_model": "Modello chat (vuoto = automatico)"
         }
       }
     },

@@ -9,7 +9,8 @@
           "port": "Port",
           "api_key": "API-Schlüssel (Hauptschlüssel, optional, wenn Authentifizierung deaktiviert ist)",
           "use_https": "HTTPS verwenden",
-          "verify_ssl": "SSL-Zertifikat überprüfen"
+          "verify_ssl": "SSL-Zertifikat überprüfen",
+          "chat_model": "Chat-Modell (leer = automatisch)"
         }
       },
       "reconfigure": {
@@ -20,7 +21,8 @@
           "port": "Port",
           "api_key": "API-Schlüssel (Hauptschlüssel, optional, wenn Authentifizierung deaktiviert ist)",
           "use_https": "HTTPS verwenden",
-          "verify_ssl": "SSL-Zertifikat überprüfen"
+          "verify_ssl": "SSL-Zertifikat überprüfen",
+          "chat_model": "Chat-Modell (leer = automatisch)"
         }
       },
       "reauth_confirm": {
@@ -31,7 +33,8 @@
           "port": "Port",
           "api_key": "API-Schlüssel (Hauptschlüssel, optional, wenn Authentifizierung deaktiviert ist)",
           "use_https": "HTTPS verwenden",
-          "verify_ssl": "SSL-Zertifikat überprüfen"
+          "verify_ssl": "SSL-Zertifikat überprüfen",
+          "chat_model": "Chat-Modell (leer = automatisch)"
         }
       }
     },

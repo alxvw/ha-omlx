@@ -9,7 +9,8 @@
           "port": "Poort",
           "api_key": "API-sleutel (hoofdsleutel, optioneel als authenticatie is uitgeschakeld)",
           "use_https": "HTTPS gebruiken",
-          "verify_ssl": "SSL-certificaat verifiëren"
+          "verify_ssl": "SSL-certificaat verifiëren",
+          "chat_model": "Chatmodel (leeg = automatisch)"
         }
       },
       "reconfigure": {
@@ -20,7 +21,8 @@
           "port": "Poort",
           "api_key": "API-sleutel (hoofdsleutel, optioneel als authenticatie is uitgeschakeld)",
           "use_https": "HTTPS gebruiken",
-          "verify_ssl": "SSL-certificaat verifiëren"
+          "verify_ssl": "SSL-certificaat verifiëren",
+          "chat_model": "Chatmodel (leeg = automatisch)"
         }
       },
       "reauth_confirm": {
@@ -31,7 +33,8 @@
           "port": "Poort",
           "api_key": "API-sleutel (hoofdsleutel, optioneel als authenticatie is uitgeschakeld)",
           "use_https": "HTTPS gebruiken",
-          "verify_ssl": "SSL-certificaat verifiëren"
+          "verify_ssl": "SSL-certificaat verifiëren",
+          "chat_model": "Chatmodel (leeg = automatisch)"
         }
       }
     },

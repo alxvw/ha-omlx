@@ -9,7 +9,8 @@
           "port": "Port",
           "api_key": "API key (main key, optional if auth is disabled)",
           "use_https": "Use HTTPS",
-          "verify_ssl": "Verify SSL certificate"
+          "verify_ssl": "Verify SSL certificate",
+          "chat_model": "Chat model (blank = auto)"
         }
       },
       "reconfigure": {
@@ -20,7 +21,8 @@
           "port": "Port",
           "api_key": "API key (main key, optional if auth is disabled)",
           "use_https": "Use HTTPS",
-          "verify_ssl": "Verify SSL certificate"
+          "verify_ssl": "Verify SSL certificate",
+          "chat_model": "Chat model (blank = auto)"
         }
       },
       "reauth_confirm": {
@@ -31,7 +33,8 @@
           "port": "Port",
           "api_key": "API key (main key, optional if auth is disabled)",
           "use_https": "Use HTTPS",
-          "verify_ssl": "Verify SSL certificate"
+          "verify_ssl": "Verify SSL certificate",
+          "chat_model": "Chat model (blank = auto)"
         }
       }
     },

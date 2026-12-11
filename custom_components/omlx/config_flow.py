@@ -18,6 +18,7 @@ from homeassistant.helpers.selector import (
 
 from .const import (
     CONF_API_KEY,
+    CONF_CHAT_MODEL,
     CONF_HOST,
     CONF_PORT,
     CONF_USE_HTTPS,
@@ -41,13 +42,14 @@ DATA_SCHEMA = vol.Schema(
         ),
         vol.Optional(CONF_USE_HTTPS, default=False): BooleanSelector(),
         vol.Optional(CONF_VERIFY_SSL, default=True): BooleanSelector(),
+        vol.Optional(CONF_CHAT_MODEL, default=""): str,
     }
 )
 
 
 def _connection_from_input(
     user_input: dict[str, Any],
-) -> tuple[str, int, str, bool, bool]:
+) -> tuple[str, int, str, bool, bool, str]:
     """Extract validated connection settings from submitted form data."""
     host, url_port = parse_host_port(user_input[CONF_HOST])
     port = user_input[CONF_PORT]
@@ -59,11 +61,17 @@ def _connection_from_input(
         str(user_input.get(CONF_API_KEY, "")).strip(),
         bool(user_input.get(CONF_USE_HTTPS, False)),
         bool(user_input.get(CONF_VERIFY_SSL, True)),
+        str(user_input.get(CONF_CHAT_MODEL, "") or "").strip(),
     )
 
 
 def _entry_data(
-    host: str, port: int, api_key: str, use_https: bool, verify_ssl: bool
+    host: str,
+    port: int,
+    api_key: str,
+    use_https: bool,
+    verify_ssl: bool,
+    chat_model: str,
 ) -> dict[str, Any]:
     """Build the config entry data dict stored for a connection."""
     return {
@@ -72,6 +80,7 @@ def _entry_data(
         CONF_API_KEY: api_key,
         CONF_USE_HTTPS: use_https,
         CONF_VERIFY_SSL: verify_ssl,
+        CONF_CHAT_MODEL: chat_model,
     }
 
 
@@ -113,9 +122,14 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            host, port, api_key, use_https, verify_ssl = _connection_from_input(
-                user_input
-            )
+            (
+                host,
+                port,
+                api_key,
+                use_https,
+                verify_ssl,
+                chat_model,
+            ) = _connection_from_input(user_input)
 
             if not host:
                 errors["base"] = "invalid_host"
@@ -129,7 +143,9 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                 else:
                     return self.async_create_entry(
                         title=f"{host}:{port}",
-                        data=_entry_data(host, port, api_key, use_https, verify_ssl),
+                        data=_entry_data(
+                            host, port, api_key, use_https, verify_ssl, chat_model
+                        ),
                     )
 
         schema = (
@@ -153,6 +169,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
             entry.data.get(CONF_API_KEY, ""),
             bool(entry.data.get(CONF_USE_HTTPS, False)),
             bool(entry.data.get(CONF_VERIFY_SSL, True)),
+            str(entry.data.get(CONF_CHAT_MODEL, "") or ""),
         )
 
         # HA versions differ on the first call: older ones pass the entry
@@ -161,9 +178,14 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
         form_shown = getattr(self, "_reconfigure_form_shown", False)
         if user_input is not None and form_shown:
             suggested = user_input
-            host, port, api_key, use_https, verify_ssl = _connection_from_input(
-                user_input
-            )
+            (
+                host,
+                port,
+                api_key,
+                use_https,
+                verify_ssl,
+                chat_model,
+            ) = _connection_from_input(user_input)
 
             if not host:
                 errors["base"] = "invalid_host"
@@ -182,7 +204,9 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                         entry,
                         unique_id=f"{host}:{port}",
                         title=f"{host}:{port}",
-                        data=_entry_data(host, port, api_key, use_https, verify_ssl),
+                        data=_entry_data(
+                            host, port, api_key, use_https, verify_ssl, chat_model
+                        ),
                         reason="reconfigure_successful",
                     )
 
@@ -214,13 +238,19 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
             entry.data.get(CONF_API_KEY, ""),
             bool(entry.data.get(CONF_USE_HTTPS, False)),
             bool(entry.data.get(CONF_VERIFY_SSL, True)),
+            str(entry.data.get(CONF_CHAT_MODEL, "") or ""),
         )
 
         if user_input is not None:
             suggested = user_input
-            host, port, api_key, use_https, verify_ssl = _connection_from_input(
-                user_input
-            )
+            (
+                host,
+                port,
+                api_key,
+                use_https,
+                verify_ssl,
+                chat_model,
+            ) = _connection_from_input(user_input)
 
             if not host:
                 errors["base"] = "invalid_host"
@@ -239,7 +269,9 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                         entry,
                         unique_id=f"{host}:{port}",
                         title=f"{host}:{port}",
-                        data=_entry_data(host, port, api_key, use_https, verify_ssl),
+                        data=_entry_data(
+                            host, port, api_key, use_https, verify_ssl, chat_model
+                        ),
                     )
 
         return self.async_show_form(
