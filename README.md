@@ -23,6 +23,7 @@ server (Dec 2026).
 - Reconfigure and re-authentication flows built in.
 - Diagnostics download with the API key redacted.
 - Action buttons: reload models, clear stats/caches.
+- Conversation agent with tool calling (expose entities to enable tools).
 - Efficient polling: all-time stats throttled, unchanged sensors not rewritten,
   and exponential backoff while the server is unreachable.
 
@@ -100,6 +101,15 @@ stored in seconds but suggested for display in minutes.
 - **Clear session stats** / **Clear all-time stats**: reset the respective
   counters.
 - **Clear SSD cache** / **Clear hot cache**: empty the respective KV cache.
+
+## Conversation agent
+
+The device also exposes a conversation agent backed by the oMLX server's
+OpenAI-compatible `/v1/chat/completions` endpoint. Select it in Assist
+settings; it uses the first loaded model (or the first discovered model if
+none is loaded). Tool calling uses Home Assistant's LLM API — expose
+entities in **Settings → Voice assistants → Expose entities** to let the
+agent control them. Requires Home Assistant 2025.9 or newer.
 
 ## Readable values with graphs
 

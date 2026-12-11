@@ -21,6 +21,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .const import (
     ACTION_TIMEOUT,
     ALLTIME_REFRESH_INTERVAL,
+    CHAT_TIMEOUT,
     CONF_API_KEY,
     CONF_HOST,
     CONF_LOADED_UPDATE_INTERVAL,
@@ -206,6 +207,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._device_info_data: dict[str, Any] | None = None
         self._device_info_fetched_at = float("-inf")
         self._models_total: int | None = None
+        self._model_ids: list[str] = []
         self._models_fetched_at = float("-inf")
         self._idle_interval = normalize_interval(
             entry.options.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL)
@@ -287,6 +289,61 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # models); force those endpoints to refetch on the next refresh.
         self._alltime_fetched_at = float("-inf")
         self._models_fetched_at = float("-inf")
+
+    def conversation_model(self) -> str | None:
+        """Model id for chat: first loaded model, else first discovered."""
+        data = self.data or {}
+        active = data.get("active_models")
+        models = active.get("models") if isinstance(active, dict) else None
+        if isinstance(models, list):
+            for model in models:
+                model_id = model.get("id") if isinstance(model, dict) else None
+                if isinstance(model_id, str) and model_id:
+                    return model_id
+        return self._model_ids[0] if self._model_ids else None
+
+    async def async_chat_completion(
+        self,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """POST /v1/chat/completions (non-streaming) and return parsed JSON."""
+        url = f"{base_url(self.host, self.port, self.use_https)}/v1/chat/completions"
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "stream": False,
+        }
+        if tools:
+            payload["tools"] = tools
+        session = async_get_clientsession(self.hass)
+        ssl_kwargs = {"ssl": False} if self.use_https and not self.verify_ssl else {}
+        try:
+            async with session.post(
+                url,
+                json=payload,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=CHAT_TIMEOUT),
+                **ssl_kwargs,
+            ) as response:
+                response.raise_for_status()
+                data = await response.json(content_type=None)
+        except aiohttp.ClientResponseError as err:
+            if err.status in (401, 403):
+                raise HomeAssistantError(
+                    "Authentication failed; check the oMLX API key"
+                ) from err
+            raise HomeAssistantError(
+                f"oMLX chat failed (HTTP {err.status})"
+            ) from err
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise HomeAssistantError("Could not reach the oMLX server") from err
+
+        if not isinstance(data, dict):
+            raise HomeAssistantError("Unexpected response from the oMLX server")
+        return data
 
     def _record_failure(self) -> None:
         """Back off the poll interval after a failed fetch.
@@ -465,6 +522,13 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 models = models_result.get("models")
                 if isinstance(models, list):
                     self._models_total = len(models)
+                    self._model_ids = [
+                        model["id"]
+                        for model in models
+                        if isinstance(model, dict)
+                        and isinstance(model.get("id"), str)
+                        and model["id"]
+                    ]
             self._models_fetched_at = now
 
         active_models = data.get("active_models")

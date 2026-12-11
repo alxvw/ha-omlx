@@ -4,9 +4,10 @@
   "categories": ["computers_network.monitoring", "ai_voice.ai_models"],
   "codeowners": ["@alxvw"],
   "config_flow": true,
+  "dependencies": ["conversation"],
   "documentation": "https://github.com/alxvw/ha-omlx",
   "integration_type": "hub",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/alxvw/ha-omlx/issues",
-  "version": "1.2.5"
+  "version": "1.3.0"
 }

@@ -134,6 +134,86 @@ def _install_stubs() -> None:
 
     diagnostics_pkg.async_redact_data = _async_redact_data
 
+    probatio = _stub_module("probatio")
+
+    def _to_openapi(schema, custom_serializer=None, openapi_version=None):
+        return {
+            "type": "object",
+            "properties": {"entity_id": {"type": "string"}},
+            "oneOf": [{}],
+        }
+
+    probatio.to_openapi = _to_openapi
+
+    llm_module = _stub_module("homeassistant.helpers.llm")
+    llm_module.LLM_API_HOME_ASSISTANT = "homeassistant"
+
+    @dataclass
+    class ToolInput:
+        tool_name: str
+        tool_args: dict
+        id: str = "generated-id"
+        external: bool = False
+
+    @dataclass
+    class ToolResult:
+        data: dict
+        error: bool = False
+
+    llm_module.ToolInput = ToolInput
+    llm_module.ToolResult = ToolResult
+
+    conversation_module = _stub_module("homeassistant.components.conversation")
+
+    @dataclass(frozen=True)
+    class SystemContent:
+        content: str
+
+    @dataclass(frozen=True)
+    class UserContent:
+        content: str
+
+    @dataclass(frozen=True)
+    class AssistantContent:
+        agent_id: str
+        content: str | None = None
+        thinking_content: str | None = None
+        tool_calls: list | None = None
+
+    @dataclass(frozen=True)
+    class ToolResultContent:
+        agent_id: str
+        tool_call_id: str
+        tool_name: str
+        result: object
+
+    class ChatLog:
+        pass
+
+    class ConversationEntity:
+        pass
+
+    class ConverseError(Exception):
+        def as_conversation_result(self):
+            return {"type": "error_result", "speech": str(self)}
+
+    def _async_get_result_from_chat_log(user_input, chat_log):
+        last = chat_log.content[-1] if chat_log.content else None
+        return {"type": "result", "speech": getattr(last, "content", None)}
+
+    conversation_module.AssistantContent = AssistantContent
+    conversation_module.ChatLog = ChatLog
+    conversation_module.ConversationEntity = ConversationEntity
+    conversation_module.ConverseError = ConverseError
+    conversation_module.SystemContent = SystemContent
+    conversation_module.ToolResultContent = ToolResultContent
+    conversation_module.UserContent = UserContent
+    conversation_module.async_get_result_from_chat_log = (
+        _async_get_result_from_chat_log
+    )
+    conversation_module.async_set_agent = lambda *args: None
+    conversation_module.async_unset_agent = lambda *args: None
+
     sensor_pkg = _stub_module("homeassistant.components.sensor")
 
     class SensorDeviceClass(str, Enum):
@@ -1024,6 +1104,235 @@ class AsyncPostTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(error) as ctx:
             await coord.async_post("/admin/api/reload")
         self.assertIn("Could not reach", str(ctx.exception))
+
+
+class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
+    """Tool-calling loop and message conversion for the conversation agent."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from custom_components.omlx import conversation as conv_module
+
+        cls.conv = conv_module
+        cls.content_types = sys.modules["homeassistant.components.conversation"]
+        cls.llm_types = sys.modules["homeassistant.helpers.llm"]
+
+    def _make_entity(self, coordinator):
+        ent = self.conv.OMLXConversationEntity.__new__(
+            self.conv.OMLXConversationEntity
+        )
+        ent.coordinator = coordinator
+        ent._config_entry = types.SimpleNamespace(entry_id="e1")
+        ent.entity_id = "conversation.omlx_test"
+        return ent
+
+    def _fake_chat_log(self, tools):
+        content_types = self.content_types
+        llm_types = self.llm_types
+
+        class FakeLLMAPI:
+            custom_serializer = None
+
+            def __init__(self) -> None:
+                self.tools = tools
+                self.calls: list = []
+
+            async def async_call_tool(self, tool_input):
+                self.calls.append(tool_input)
+                return llm_types.ToolResult(data={"state": "on"}, error=False)
+
+        class FakeChatLog:
+            def __init__(self) -> None:
+                self.content = [
+                    content_types.SystemContent(content="You are helpful."),
+                    content_types.UserContent(content="turn on the light"),
+                ]
+                self.llm_api = FakeLLMAPI()
+                self.provided = None
+
+            async def async_provide_llm_data(
+                self, llm_context, hass_api, prompt, extra_system_prompt
+            ) -> None:
+                self.provided = (llm_context, hass_api, prompt, extra_system_prompt)
+
+            async def async_add_assistant_content(self, content):
+                self.content.append(content)
+                for tool_call in content.tool_calls or []:
+                    result = await self.llm_api.async_call_tool(tool_call)
+                    tool_result = content_types.ToolResultContent(
+                        agent_id=content.agent_id,
+                        tool_call_id=tool_call.id,
+                        tool_name=tool_call.tool_name,
+                        result=result,
+                    )
+                    self.content.append(tool_result)
+                    yield tool_result
+
+        return FakeChatLog()
+
+    async def test_tool_call_loop(self) -> None:
+        responses = [
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": "call-1",
+                                    "function": {
+                                        "name": "light.turn_on",
+                                        "arguments": '{"entity_id": "light.kitchen"}',
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ]
+            },
+            {"choices": [{"message": {"content": "Done, the light is on."}}]},
+        ]
+        chat_calls: list[tuple] = []
+
+        class FakeCoordinator:
+            def conversation_model(self):
+                return "test-model"
+
+            async def async_chat_completion(self, model, messages, tools):
+                chat_calls.append((model, messages, tools))
+                return responses.pop(0)
+
+        tool_param = types.SimpleNamespace(
+            name="light.turn_on",
+            description="Turn on a light",
+            parameters=object(),
+        )
+        chat_log = self._fake_chat_log([tool_param])
+        ent = self._make_entity(FakeCoordinator())
+        user_input = types.SimpleNamespace(
+            text="turn on the light",
+            extra_system_prompt=None,
+            as_llm_context=lambda domain: ("ctx", domain),
+        )
+
+        result = await ent._async_handle_message(user_input, chat_log)
+
+        self.assertEqual(result["speech"], "Done, the light is on.")
+        self.assertEqual(chat_log.provided[1], "homeassistant")
+        self.assertEqual(len(chat_calls), 2)
+        first_tools = chat_calls[0][2]
+        self.assertEqual(first_tools[0]["function"]["name"], "light.turn_on")
+        self.assertNotIn("oneOf", first_tools[0]["function"]["parameters"])
+        second_messages = chat_calls[1][1]
+        tool_messages = [m for m in second_messages if m["role"] == "tool"]
+        self.assertEqual(len(tool_messages), 1)
+        self.assertEqual(tool_messages[0]["tool_call_id"], "call-1")
+        self.assertIn('"state": "on"', tool_messages[0]["content"])
+        called = chat_log.llm_api.calls
+        self.assertEqual(len(called), 1)
+        self.assertEqual(called[0].tool_name, "light.turn_on")
+        self.assertEqual(called[0].tool_args, {"entity_id": "light.kitchen"})
+        self.assertEqual(called[0].id, "call-1")
+
+    async def test_no_model_available(self) -> None:
+        class FakeCoordinator:
+            def conversation_model(self):
+                return None
+
+            async def async_chat_completion(self, model, messages, tools):
+                raise AssertionError("must not be called")
+
+        chat_log = self._fake_chat_log([])
+        ent = self._make_entity(FakeCoordinator())
+        user_input = types.SimpleNamespace(
+            text="hi",
+            extra_system_prompt=None,
+            as_llm_context=lambda domain: ("ctx", domain),
+        )
+        error = sys.modules["homeassistant.exceptions"].HomeAssistantError
+        with self.assertRaises(error):
+            await ent._async_handle_message(user_input, chat_log)
+
+
+class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
+    """Request shape and error mapping for coordinator.async_chat_completion."""
+
+    def setUp(self) -> None:
+        self.post_calls: list[tuple] = []
+        self.mode = "ok"
+        self.payload: object = {"choices": [{"message": {"content": "hi"}}]}
+        test_case = self
+
+        class FakeResp:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def raise_for_status(self) -> None:
+                if test_case.mode == "401":
+                    raise sys.modules["aiohttp"].ClientResponseError(status=401)
+
+            async def json(self, content_type=None):
+                return test_case.payload
+
+        class FakeSession:
+            def post(self_, url, **kwargs):
+                test_case.post_calls.append((url, kwargs))
+                return FakeResp()
+
+        self._orig = coord_module.async_get_clientsession
+        coord_module.async_get_clientsession = lambda hass: FakeSession()
+        self.addCleanup(
+            setattr, coord_module, "async_get_clientsession", self._orig
+        )
+
+    def _make_coord(self):
+        coord = coord_module.OMLXDataUpdateCoordinator.__new__(
+            coord_module.OMLXDataUpdateCoordinator
+        )
+        coord.hass = object()
+        coord.host = "h"
+        coord.port = 8443
+        coord.api_key = "k"
+        coord.use_https = True
+        coord.verify_ssl = False
+        return coord
+
+    async def test_post_payload_and_timeout(self) -> None:
+        coord = self._make_coord()
+        out = await coord.async_chat_completion(
+            "m1", [{"role": "user", "content": "hi"}], [{"type": "function"}]
+        )
+        self.assertEqual(out["choices"][0]["message"]["content"], "hi")
+        url, kwargs = self.post_calls[-1]
+        self.assertTrue(url.startswith("https://h:8443/v1/chat/completions"))
+        self.assertIs(kwargs["ssl"], False)
+        self.assertEqual(kwargs["timeout"].total, 120)
+        self.assertEqual(kwargs["json"]["model"], "m1")
+        self.assertFalse(kwargs["json"]["stream"])
+        self.assertIn("tools", kwargs["json"])
+
+    async def test_auth_error_mapping(self) -> None:
+        coord = self._make_coord()
+        self.mode = "401"
+        error = sys.modules["homeassistant.exceptions"].HomeAssistantError
+        with self.assertRaises(error) as ctx:
+            await coord.async_chat_completion("m1", [], [])
+        self.assertIn("Authentication failed", str(ctx.exception))
+
+    def test_conversation_model_preference(self) -> None:
+        coord = coord_module.OMLXDataUpdateCoordinator.__new__(
+            coord_module.OMLXDataUpdateCoordinator
+        )
+        coord.data = {"active_models": {"models": [{"id": "loaded-1"}]}}
+        coord._model_ids = ["disc-1"]
+        self.assertEqual(coord.conversation_model(), "loaded-1")
+        coord.data = {"active_models": {"models": []}}
+        self.assertEqual(coord.conversation_model(), "disc-1")
+        coord._model_ids = []
+        self.assertIsNone(coord.conversation_model())
 
 
 if __name__ == "__main__":
