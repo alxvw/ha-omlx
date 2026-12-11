@@ -40,7 +40,9 @@ One device per configured server, with 32 sensors:
   and limit, memory-pressure bytes and level, SSD/hot cache sizes, limits and
   entry counts.
 - **All-time** copies (prefixed "All-time") of the traffic and performance
-  counters, fetched with `?scope=alltime`. Each poll makes two requests.
+  counters, fetched with `?scope=alltime`. Session stats are fetched on every
+  poll; all-time stats refresh at most every 5 minutes to keep request load low
+  on low-power hardware.
 
 If a poll fails, entities go unavailable and recover on the next successful
 poll.

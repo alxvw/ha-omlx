@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import math
+import time
 from datetime import timedelta
 from typing import Any
 
@@ -17,6 +17,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
+    ALLTIME_REFRESH_INTERVAL,
     CONF_API_KEY,
     CONF_HOST,
     CONF_PORT,
@@ -116,6 +117,8 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.host: str = entry.data[CONF_HOST]
         self.port: int = entry.data[CONF_PORT]
         self.api_key: str = entry.data.get(CONF_API_KEY, "")
+        self._alltime_data: dict[str, Any] | None = None
+        self._alltime_fetched_at = 0.0
         interval = normalize_interval(
             entry.options.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL)
         )
@@ -136,13 +139,17 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     async def _async_update_data(self) -> dict[str, Any]:
-        """Fetch the latest stats."""
+        """Fetch the latest stats.
+
+        Session stats are fetched on every poll. All-time stats change
+        slowly, so they are refreshed at most every
+        ALLTIME_REFRESH_INTERVAL seconds to save requests; a transient
+        failure then keeps the previous all-time data instead of failing
+        the whole update.
+        """
         try:
-            data, alltime = await asyncio.gather(
-                async_fetch_stats(self.hass, self.host, self.port, self.api_key),
-                async_fetch_stats(
-                    self.hass, self.host, self.port, self.api_key, scope="alltime"
-                ),
+            data = await async_fetch_stats(
+                self.hass, self.host, self.port, self.api_key
             )
         except aiohttp.ClientResponseError as err:
             if err.status in (401, 403):
@@ -152,5 +159,39 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed(f"Error fetching oMLX stats: {err}") from err
         except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             raise UpdateFailed(f"Error fetching oMLX stats: {err}") from err
-        data["alltime"] = alltime
+
+        now = time.monotonic()
+        if (
+            self._alltime_data is None
+            or now - self._alltime_fetched_at >= ALLTIME_REFRESH_INTERVAL
+        ):
+            try:
+                alltime = await async_fetch_stats(
+                    self.hass, self.host, self.port, self.api_key, scope="alltime"
+                )
+            except aiohttp.ClientResponseError as err:
+                if err.status in (401, 403):
+                    raise ConfigEntryAuthFailed(
+                        "Authentication failed; check the oMLX API key"
+                    ) from err
+                if self._alltime_data is None:
+                    raise UpdateFailed(
+                        f"Error fetching oMLX stats: {err}"
+                    ) from err
+                _LOGGER.debug(
+                    "All-time stats refresh failed, keeping previous data: %s", err
+                )
+            except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+                if self._alltime_data is None:
+                    raise UpdateFailed(
+                        f"Error fetching oMLX stats: {err}"
+                    ) from err
+                _LOGGER.debug(
+                    "All-time stats refresh failed, keeping previous data: %s", err
+                )
+            else:
+                self._alltime_data = alltime
+            self._alltime_fetched_at = now
+
+        data["alltime"] = self._alltime_data
         return data

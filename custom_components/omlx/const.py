@@ -17,3 +17,7 @@ STEP_UPDATE_INTERVAL = 5
 
 STATS_PATH = "/admin/api/stats"
 REQUEST_TIMEOUT = 10
+
+# All-time stats change slowly; refresh them at most this often (seconds)
+# instead of on every poll, to halve request load on low-power hardware.
+ALLTIME_REFRESH_INTERVAL = 300
