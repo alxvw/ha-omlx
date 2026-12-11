@@ -12,7 +12,8 @@
       }
     },
     "error": {
-      "cannot_connect": "Could not reach oMLX. Check the host, port and API key."
+      "cannot_connect": "Could not reach oMLX. Check the host, port and API key.",
+      "invalid_host": "Enter a valid host name or IP address."
     },
     "abort": {
       "already_configured": "This oMLX server is already configured."

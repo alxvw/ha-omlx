@@ -19,7 +19,7 @@ from .const import (
     MIN_UPDATE_INTERVAL,
     STEP_UPDATE_INTERVAL,
 )
-from .coordinator import OMLXDataUpdateCoordinator
+from .coordinator import OMLXDataUpdateCoordinator, normalize_interval
 
 
 async def async_setup_entry(
@@ -50,16 +50,13 @@ class OMLXUpdateIntervalNumber(CoordinatorEntity, NumberEntity):
         self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_{CONF_UPDATE_INTERVAL}"
         self._attr_device_info = coordinator.device_info
-        self._attr_native_value = entry.options.get(
-            CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL
+        self._attr_native_value = normalize_interval(
+            entry.options.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL)
         )
 
     async def async_set_native_value(self, value: float) -> None:
         """Apply a new interval and persist it in the config entry."""
-        seconds = min(
-            MAX_UPDATE_INTERVAL,
-            max(MIN_UPDATE_INTERVAL, int(value)),
-        )
+        seconds = normalize_interval(value)
         self.hass.config_entries.async_update_entry(
             self._entry,
             options={**self._entry.options, CONF_UPDATE_INTERVAL: seconds},

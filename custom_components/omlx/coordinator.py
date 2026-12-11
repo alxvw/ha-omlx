@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import timedelta
 from typing import Any
@@ -20,6 +21,8 @@ from .const import (
     CONF_UPDATE_INTERVAL,
     DEFAULT_UPDATE_INTERVAL,
     DOMAIN,
+    MAX_UPDATE_INTERVAL,
+    MIN_UPDATE_INTERVAL,
     REQUEST_TIMEOUT,
     STATS_PATH,
 )
@@ -60,6 +63,15 @@ def value_at(data: dict[str, Any], path: str) -> Any:
     return value
 
 
+def normalize_interval(value: Any) -> int:
+    """Clamp a stored or entered interval to the supported range."""
+    try:
+        seconds = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_UPDATE_INTERVAL
+    return min(MAX_UPDATE_INTERVAL, max(MIN_UPDATE_INTERVAL, seconds))
+
+
 class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Poll oMLX stats and keep entities in sync."""
 
@@ -67,13 +79,16 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.host: str = entry.data[CONF_HOST]
         self.port: int = entry.data[CONF_PORT]
         self.api_key: str = entry.data.get(CONF_API_KEY, "")
-        interval = entry.options.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL)
+        interval = normalize_interval(
+            entry.options.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL)
+        )
 
         self.device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
             name=entry.title,
             manufacturer="oMLX",
             model="oMLX server",
+            configuration_url=f"http://{self.host}:{self.port}/admin",
         )
         super().__init__(
             hass,
@@ -85,12 +100,13 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch the latest stats."""
         try:
-            data = await async_fetch_stats(
-                self.hass, self.host, self.port, self.api_key
+            data, alltime = await asyncio.gather(
+                async_fetch_stats(self.hass, self.host, self.port, self.api_key),
+                async_fetch_stats(
+                    self.hass, self.host, self.port, self.api_key, scope="alltime"
+                ),
             )
-            data["alltime"] = await async_fetch_stats(
-                self.hass, self.host, self.port, self.api_key, scope="alltime"
-            )
-            return data
         except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             raise UpdateFailed(f"Error fetching oMLX stats: {err}") from err
+        data["alltime"] = alltime
+        return data

@@ -3,8 +3,9 @@
   "name": "oMLX",
   "codeowners": ["@alxvw"],
   "config_flow": true,
-  "documentation": "https://github.com/jundot/omlx",
+  "documentation": "https://github.com/alxvw/ha-omlx",
   "integration_type": "service",
   "iot_class": "local_polling",
-  "version": "1.0.0"
+  "issue_tracker": "https://github.com/alxvw/ha-omlx/issues",
+  "version": "1.0.1"
 }

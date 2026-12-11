@@ -12,7 +12,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfInformation, UnitOfTime
+from homeassistant.const import PERCENTAGE, UnitOfInformation, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -67,6 +67,7 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
     OMLXSensorEntityDescription(
         key="cache_efficiency",
         name="Cache efficiency",
+        native_unit_of_measurement=PERCENTAGE,
         icon="mdi:percent",
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
