@@ -1,8 +1,9 @@
-# oMLX for Home Assistant
+# oMLX for Home Assistant (Unofficial)
 
-HACS integration that polls an [oMLX](https://github.com/jundot/omlx) server's
-`/admin/api/stats` endpoint and exposes its statistics as Home Assistant
-entities. The polling interval is adjustable from HA itself via a number entity.
+Unofficial HACS integration that polls an [oMLX](https://github.com/jundot/omlx)
+server's `/admin/api/stats` endpoint and exposes its statistics as Home
+Assistant entities. The polling interval is adjustable from HA itself via a
+number entity. This project is not affiliated with or endorsed by oMLX.
 
 > **100% vibe coded.** Every file in this repository was written by an AI
 > assistant through conversation — no human typed the code. It works against a

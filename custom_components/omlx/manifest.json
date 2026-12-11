@@ -1,6 +1,6 @@
 {
   "domain": "omlx",
-  "name": "oMLX",
+  "name": "oMLX (Unofficial)",
   "codeowners": ["@alxvw"],
   "config_flow": true,
   "documentation": "https://github.com/alxvw/ha-omlx",
