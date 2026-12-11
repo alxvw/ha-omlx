@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import pathlib
 import sys
+import time
 import types
 import unittest
+from datetime import timedelta
 from typing import Generic, TypeVar
 
 
@@ -35,9 +37,13 @@ def _install_stubs() -> None:
         def __init__(self, total: float | None = None) -> None:
             self.total = total
 
+    class ClientConnectionError(ClientError):
+        pass
+
     aiohttp.ClientError = ClientError
     aiohttp.ClientResponseError = ClientResponseError
     aiohttp.ClientTimeout = ClientTimeout
+    aiohttp.ClientConnectionError = ClientConnectionError
 
     config_entries = _stub_module("homeassistant.config_entries")
     config_entries.ConfigEntry = object
@@ -92,6 +98,7 @@ def _install_stubs() -> None:
 
 _install_stubs()
 
+from custom_components.omlx import coordinator as coord_module
 from custom_components.omlx.coordinator import (
     base_url,
     human_bytes,
@@ -192,6 +199,142 @@ class BaseUrlTests(unittest.TestCase):
         )
         self.assertEqual(base_url("::1", 8000), "http://[::1]:8000")
         self.assertEqual(base_url("[::1]", 8000, True), "https://[::1]:8000")
+
+
+class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
+    """Behavioral tests for OMLXDataUpdateCoordinator._async_update_data."""
+
+    def setUp(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+        self.stats_modes = {"session": "ok", "alltime": "ok"}
+        self.json_modes = {"device": "ok", "models": "ok"}
+        self._orig_stats = coord_module.async_fetch_stats
+        self._orig_json = coord_module.async_fetch_json
+        coord_module.async_fetch_stats = self._fake_stats
+        coord_module.async_fetch_json = self._fake_json
+        self.addCleanup(self._restore)
+
+    def _restore(self) -> None:
+        coord_module.async_fetch_stats = self._orig_stats
+        coord_module.async_fetch_json = self._orig_json
+
+    def _maybe_raise(self, mode: str) -> None:
+        aiohttp = sys.modules["aiohttp"]
+        if mode == "401":
+            raise aiohttp.ClientResponseError(status=401)
+        if mode == "conn":
+            raise aiohttp.ClientConnectionError("down")
+
+    async def _fake_stats(
+        self, hass, host, port, api_key="", scope="session",
+        use_https=False, verify_ssl=True,
+    ):
+        self.calls.append(("stats", scope))
+        self._maybe_raise(self.stats_modes[scope])
+        return {"scope": scope}
+
+    async def _fake_json(
+        self, hass, host, port, api_key, path, use_https=False, verify_ssl=True
+    ):
+        self.calls.append(("json", path))
+        if path == "/admin/api/device-info":
+            self._maybe_raise(self.json_modes["device"])
+            return {
+                "chip_name": "M6",
+                "gpu_cores": 12,
+                "memory_gb": 16,
+                "owner_hash": "abc123",
+            }
+        self._maybe_raise(self.json_modes["models"])
+        return {"models": [1, 2, 3]}
+
+    def _make_coordinator(self):
+        coord = coord_module.OMLXDataUpdateCoordinator.__new__(
+            coord_module.OMLXDataUpdateCoordinator
+        )
+        coord.hass = object()
+        coord.host = "h"
+        coord.port = 8000
+        coord.api_key = "k"
+        coord.use_https = False
+        coord.verify_ssl = True
+        coord._alltime_data = None
+        coord._alltime_fetched_at = 0.0
+        coord._device_info_data = None
+        coord._device_info_fetched_at = 0.0
+        coord._models_total = None
+        coord._models_fetched_at = 0.0
+        coord._base_interval = 15
+        coord._consecutive_failures = 0
+        coord._failure_since = None
+        coord._post_grace_failures = 0
+        coord.update_interval = timedelta(seconds=15)
+        return coord
+
+    async def test_first_poll_merges_all_endpoints(self) -> None:
+        coord = self._make_coordinator()
+        data = await coord._async_update_data()
+        self.assertEqual(data["alltime"], {"scope": "alltime"})
+        self.assertEqual(
+            data["device_info"],
+            {"chip_name": "M6", "gpu_cores": 12, "memory_gb": 16},
+        )
+        self.assertEqual(data["models_total"], 3)
+        self.assertEqual(
+            sorted(self.calls),
+            sorted(
+                [
+                    ("stats", "session"),
+                    ("stats", "alltime"),
+                    ("json", "/admin/api/device-info"),
+                    ("json", "/admin/api/models"),
+                ]
+            ),
+        )
+
+    async def test_second_poll_session_only(self) -> None:
+        coord = self._make_coordinator()
+        await coord._async_update_data()
+        self.calls.clear()
+        await coord._async_update_data()
+        self.assertEqual(self.calls, [("stats", "session")])
+
+    async def test_session_failure_grace_then_backoff(self) -> None:
+        coord = self._make_coordinator()
+        self.stats_modes["session"] = "conn"
+        with self.assertRaises(coord_module.UpdateFailed):
+            await coord._async_update_data()
+        # Within the grace window the interval stays at the configured value.
+        self.assertEqual(coord.update_interval, timedelta(seconds=15))
+        # Simulate the outage having lasted past the grace period.
+        coord._failure_since = time.monotonic() - 301
+        with self.assertRaises(coord_module.UpdateFailed):
+            await coord._async_update_data()
+        self.assertEqual(coord.update_interval, timedelta(seconds=30))
+
+    async def test_alltime_stale_fallback(self) -> None:
+        coord = self._make_coordinator()
+        await coord._async_update_data()
+        self.stats_modes["alltime"] = "conn"
+        coord._alltime_fetched_at = time.monotonic() - 301
+        data = await coord._async_update_data()
+        self.assertEqual(data["alltime"], {"scope": "alltime"})
+
+    async def test_auth_failure_mapping(self) -> None:
+        auth_failed = sys.modules["homeassistant.exceptions"].ConfigEntryAuthFailed
+        coord = self._make_coordinator()
+        self.stats_modes["session"] = "401"
+        with self.assertRaises(auth_failed):
+            await coord._async_update_data()
+        self.assertEqual(coord._consecutive_failures, 0)
+
+    async def test_device_failure_swallowed(self) -> None:
+        coord = self._make_coordinator()
+        self.json_modes["device"] = "conn"
+        self.json_modes["models"] = "conn"
+        data = await coord._async_update_data()
+        self.assertIsNone(data["device_info"])
+        self.assertIsNone(data["models_total"])
 
 
 if __name__ == "__main__":
