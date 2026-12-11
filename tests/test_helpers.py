@@ -553,7 +553,11 @@ class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         from custom_components.omlx import diagnostics as diag_module
 
         coord = types.SimpleNamespace(
-            data={"device_info": {"owner_hash": "abc"}, "models_total": 10}
+            data={
+                "device_info": {"owner_hash": "abc"},
+                "models_total": 10,
+                "avg_generation_tps": float("inf"),
+            }
         )
         hass = types.SimpleNamespace(data={"omlx": {"e1": coord}})
         entry = types.SimpleNamespace(
@@ -571,6 +575,7 @@ class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             out["stats"]["device_info"]["owner_hash"], "**REDACTED**"
         )
+        self.assertIsNone(out["stats"]["avg_generation_tps"])
         self.assertEqual(set(out), {"config_entry", "stats"})
 
     async def test_missing_coordinator(self) -> None:
