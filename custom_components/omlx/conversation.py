@@ -5,7 +5,11 @@ from __future__ import annotations
 import json
 from typing import Any, Literal
 
-import probatio
+try:
+    import probatio
+except ImportError:  # HA versions before the probatio migration
+    probatio = None  # type: ignore[assignment]
+
 from homeassistant.components import conversation
 from homeassistant.components.conversation import (
     AssistantContent,
@@ -20,7 +24,12 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.llm import LLM_API_HOME_ASSISTANT, ToolInput
+from homeassistant.helpers.llm import ToolInput
+
+try:
+    from homeassistant.helpers.llm import LLM_API_HOME_ASSISTANT
+except ImportError:  # HA versions before the built-in LLM API id rename
+    from homeassistant.helpers.llm import LLM_API_ASSIST as LLM_API_HOME_ASSISTANT
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
@@ -30,13 +39,22 @@ MAX_TOOL_ITERATIONS = 5
 _UNSUPPORTED_SCHEMA_KEYS = {"oneOf", "anyOf", "allOf", "enum", "not"}
 
 
+def _tool_schema(parameters, custom_serializer) -> dict[str, Any]:
+    """Convert an HA tool parameters schema to an OpenAI JSON schema."""
+    if probatio is not None:
+        return probatio.to_openapi(
+            parameters,
+            custom_serializer=custom_serializer,
+            openapi_version="3.1.0",
+        )
+    from voluptuous_openapi import convert
+
+    return convert(parameters, custom_serializer=custom_serializer)
+
+
 def _format_tool(tool, custom_serializer) -> dict[str, Any]:
     """Convert an HA LLM tool to OpenAI chat-completions format."""
-    schema = probatio.to_openapi(
-        tool.parameters,
-        custom_serializer=custom_serializer,
-        openapi_version="3.1.0",
-    )
+    schema = _tool_schema(tool.parameters, custom_serializer)
     schema = {
         key: value
         for key, value in schema.items()
