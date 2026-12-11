@@ -61,12 +61,20 @@ def parse_host_port(value: str) -> tuple[str, int | None]:
     if value.startswith("[") and "]" in value:
         host, _, rest = value[1:].partition("]")
         port = rest[1:] if rest.startswith(":") else ""
-        return host, int(port) if port.isdigit() else None
+        return host, _parse_port(port)
     if value.count(":") == 1:
         host, _, port = value.partition(":")
         if port.isdigit() and host:
-            return host, int(port)
+            return host, _parse_port(port)
     return value, None
+
+
+def _parse_port(port: str) -> int | None:
+    """Return port if it is a usable TCP port (1-65535), else None."""
+    if not port.isdigit() or len(port) > 5:
+        return None
+    value = int(port)
+    return value if 1 <= value <= 65535 else None
 
 
 def base_url(host: str, port: int, use_https: bool = False) -> str:
