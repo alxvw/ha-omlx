@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from datetime import timedelta
 from typing import Any
 
@@ -61,6 +62,25 @@ def value_at(data: dict[str, Any], path: str) -> Any:
             return None
         value = value.get(key)
     return value
+
+
+def human_bytes(value: Any) -> Any:
+    """Format a byte count with the largest fitting binary unit."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return value
+    size = float(value)
+    if not math.isfinite(size):
+        return value
+    sign = "-" if size < 0 else ""
+    size = abs(size)
+    unit = "B"
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1024:
+            break
+        size /= 1024
+    else:
+        unit = "PB"
+    return f"{sign}{size:.0f} {unit}" if unit == "B" else f"{sign}{size:.2f} {unit}"
 
 
 def normalize_interval(value: Any) -> int:

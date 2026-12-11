@@ -45,6 +45,9 @@ One device per configured server, with 31 sensors:
 If a poll fails, entities go unavailable and recover on the next successful
 poll.
 
+Memory and cache byte values are shown auto-scaled to the largest fitting
+binary unit (e.g. `209.27 MB`, `116.89 GB`) instead of raw bytes.
+
 ## Notes
 
 - The stats endpoint requires the **main** API key; sub keys return 401.

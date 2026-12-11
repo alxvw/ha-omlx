@@ -12,13 +12,13 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, UnitOfInformation, UnitOfTime
+from homeassistant.const import PERCENTAGE, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import OMLXDataUpdateCoordinator, value_at
+from .coordinator import OMLXDataUpdateCoordinator, human_bytes, value_at
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -26,6 +26,7 @@ class OMLXSensorEntityDescription(SensorEntityDescription):
     """Sensor description carrying the dotted path into the stats payload."""
 
     path: str
+    humanize_bytes: bool = False
 
 
 SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
@@ -104,16 +105,14 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         key="model_memory_used",
         name="Model memory used",
         icon="mdi:memory",
-        device_class=SensorDeviceClass.DATA_SIZE,
-        native_unit_of_measurement=UnitOfInformation.BYTES,
+        humanize_bytes=True,
         path="active_models.model_memory_used",
     ),
     OMLXSensorEntityDescription(
         key="model_memory_max",
         name="Model memory limit",
         icon="mdi:memory",
-        device_class=SensorDeviceClass.DATA_SIZE,
-        native_unit_of_measurement=UnitOfInformation.BYTES,
+        humanize_bytes=True,
         path="active_models.model_memory_max",
     ),
     OMLXSensorEntityDescription(
@@ -134,24 +133,21 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         key="memory_pressure_current",
         name="Memory pressure current",
         icon="mdi:memory",
-        device_class=SensorDeviceClass.DATA_SIZE,
-        native_unit_of_measurement=UnitOfInformation.BYTES,
+        humanize_bytes=True,
         path="active_models.memory_pressure.current_bytes",
     ),
     OMLXSensorEntityDescription(
         key="memory_pressure_soft",
         name="Memory pressure soft limit",
         icon="mdi:gauge",
-        device_class=SensorDeviceClass.DATA_SIZE,
-        native_unit_of_measurement=UnitOfInformation.BYTES,
+        humanize_bytes=True,
         path="active_models.memory_pressure.soft_bytes",
     ),
     OMLXSensorEntityDescription(
         key="memory_pressure_hard",
         name="Memory pressure hard limit",
         icon="mdi:alert",
-        device_class=SensorDeviceClass.DATA_SIZE,
-        native_unit_of_measurement=UnitOfInformation.BYTES,
+        humanize_bytes=True,
         path="active_models.memory_pressure.hard_bytes",
     ),
     OMLXSensorEntityDescription(
@@ -171,32 +167,28 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         key="runtime_cache_size",
         name="SSD cache size",
         icon="mdi:harddisk",
-        device_class=SensorDeviceClass.DATA_SIZE,
-        native_unit_of_measurement=UnitOfInformation.BYTES,
+        humanize_bytes=True,
         path="runtime_cache.total_size_bytes",
     ),
     OMLXSensorEntityDescription(
         key="runtime_cache_disk_max",
         name="SSD cache limit",
         icon="mdi:harddisk",
-        device_class=SensorDeviceClass.DATA_SIZE,
-        native_unit_of_measurement=UnitOfInformation.BYTES,
+        humanize_bytes=True,
         path="runtime_cache.disk_max_bytes",
     ),
     OMLXSensorEntityDescription(
         key="runtime_cache_hot_size",
         name="Hot cache size",
         icon="mdi:flash",
-        device_class=SensorDeviceClass.DATA_SIZE,
-        native_unit_of_measurement=UnitOfInformation.BYTES,
+        humanize_bytes=True,
         path="runtime_cache.hot_cache_size_bytes",
     ),
     OMLXSensorEntityDescription(
         key="runtime_cache_hot_max",
         name="Hot cache limit",
         icon="mdi:flash",
-        device_class=SensorDeviceClass.DATA_SIZE,
-        native_unit_of_measurement=UnitOfInformation.BYTES,
+        humanize_bytes=True,
         path="runtime_cache.hot_cache_max_bytes",
     ),
     OMLXSensorEntityDescription(
@@ -263,4 +255,7 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
     @property
     def native_value(self) -> Any:
         """Return the value at this sensor's path."""
-        return value_at(self.coordinator.data or {}, self.entity_description.path)
+        value = value_at(self.coordinator.data or {}, self.entity_description.path)
+        if self.entity_description.humanize_bytes:
+            return human_bytes(value)
+        return value
