@@ -285,6 +285,27 @@ def _install_stubs() -> None:
     number_pkg.NumberMode = NumberMode
     number_pkg.NumberEntityDescription = NumberEntityDescription
 
+    text_pkg = _stub_module("homeassistant.components.text")
+
+    class TextMode:
+        TEXT = "text"
+
+    @dataclass(frozen=True, kw_only=True)
+    class TextEntityDescription:
+        key: str = ""
+        name: str | None = None
+        icon: str | None = None
+        mode: object = None
+
+    class TextEntity:
+        @property
+        def native_value(self):
+            return self._attr_native_value
+
+    text_pkg.TextEntity = TextEntity
+    text_pkg.TextEntityDescription = TextEntityDescription
+    text_pkg.TextMode = TextMode
+
     entity_platform = _stub_module("homeassistant.helpers.entity_platform")
     entity_platform.AddEntitiesCallback = object
 
@@ -546,6 +567,24 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         coord._post_grace_failures = 0
         coord.update_interval = timedelta(seconds=15)
         return coord
+
+    def test_chat_model_options_precedence(self) -> None:
+        entry = types.SimpleNamespace(
+            entry_id="e1",
+            title="t",
+            data={
+                "host": "h",
+                "port": 8000,
+                "api_key": "k",
+                "chat_model": "data-model",
+            },
+            options={"chat_model": "opt-model"},
+        )
+        coord = coord_module.OMLXDataUpdateCoordinator(object(), entry)
+        self.assertEqual(coord.chat_model, "opt-model")
+        entry.options = {}
+        coord = coord_module.OMLXDataUpdateCoordinator(object(), entry)
+        self.assertEqual(coord.chat_model, "data-model")
 
     def test_initial_fetch_timestamps_are_due(self) -> None:
         # Regression: 0.0 sentinels look "recent" on a freshly booted host
@@ -1350,6 +1389,63 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(coord.conversation_model())
         coord.chat_model = "configured-1"
         self.assertEqual(coord.conversation_model(), "configured-1")
+
+
+class TextEntityTests(unittest.IsolatedAsyncioTestCase):
+    """Chat model text entity initialization and set-value wiring."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from custom_components.omlx import text as text_module
+
+        cls.text = text_module
+
+    def _make(self, chat_model="m1", options=None):
+        coord = types.SimpleNamespace(
+            chat_model=chat_model,
+            device_info={},
+            last_update_success=True,
+        )
+        entry = types.SimpleNamespace(entry_id="e1", options=options or {})
+        ent = self.text.OMLXChatModelText(coord, entry)
+        self.writes: list[int] = []
+        ent.async_write_ha_state = lambda: self.writes.append(1)
+        self.updates: list[tuple] = []
+        ent.hass = types.SimpleNamespace(
+            config_entries=types.SimpleNamespace(
+                async_update_entry=lambda e, options=None: self.updates.append(
+                    (e, options)
+                )
+            )
+        )
+        return ent, coord
+
+    def test_init_from_coordinator(self) -> None:
+        ent, _ = self._make("m1")
+        self.assertEqual(ent.native_value, "m1")
+
+    async def test_set_value_persists_and_applies(self) -> None:
+        ent, coord = self._make("m1", options={"update_interval": 30})
+        await ent.async_set_value("  m2  ")
+        self.assertEqual(coord.chat_model, "m2")
+        self.assertEqual(ent.native_value, "m2")
+        self.assertEqual(
+            self.updates[0][1], {"update_interval": 30, "chat_model": "m2"}
+        )
+        self.assertEqual(len(self.writes), 1)
+        await ent.async_set_value("   ")
+        self.assertEqual(coord.chat_model, "")
+        self.assertEqual(ent.native_value, "")
+
+    def test_dedup_skips_unchanged_writes(self) -> None:
+        ent, coord = self._make("m1")
+        ent._handle_coordinator_update()
+        ent._handle_coordinator_update()
+        self.assertEqual(len(self.writes), 1)
+        coord.chat_model = "m2"
+        ent._handle_coordinator_update()
+        self.assertEqual(len(self.writes), 2)
+        self.assertEqual(ent.native_value, "m2")
 
 
 if __name__ == "__main__":

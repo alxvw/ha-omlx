@@ -201,7 +201,14 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.api_key: str = entry.data.get(CONF_API_KEY, "")
         self.use_https: bool = bool(entry.data.get(CONF_USE_HTTPS, False))
         self.verify_ssl: bool = bool(entry.data.get(CONF_VERIFY_SSL, True))
-        self.chat_model: str = str(entry.data.get(CONF_CHAT_MODEL, "") or "").strip()
+        # Options (set via the Chat model text entity) win over the
+        # reconfigure-time data value; blank in both means automatic.
+        self.chat_model: str = str(
+            entry.options.get(
+                CONF_CHAT_MODEL, entry.data.get(CONF_CHAT_MODEL, "")
+            )
+            or ""
+        ).strip()
         # -inf so the first poll is always due, even on a host that booted
         # moments ago (monotonic() can be < ALLTIME_REFRESH_INTERVAL then).
         self._alltime_data: dict[str, Any] | None = None

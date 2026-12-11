@@ -14,6 +14,7 @@ PLATFORMS: tuple[Platform, ...] = (
     Platform.NUMBER,
     Platform.BUTTON,
     Platform.CONVERSATION,
+    Platform.TEXT,
 )
 
 
