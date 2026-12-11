@@ -259,17 +259,31 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         coord.use_https = False
         coord.verify_ssl = True
         coord._alltime_data = None
-        coord._alltime_fetched_at = 0.0
+        coord._alltime_fetched_at = float("-inf")
         coord._device_info_data = None
-        coord._device_info_fetched_at = 0.0
+        coord._device_info_fetched_at = float("-inf")
         coord._models_total = None
-        coord._models_fetched_at = 0.0
+        coord._models_fetched_at = float("-inf")
         coord._base_interval = 15
         coord._consecutive_failures = 0
         coord._failure_since = None
         coord._post_grace_failures = 0
         coord.update_interval = timedelta(seconds=15)
         return coord
+
+    def test_initial_fetch_timestamps_are_due(self) -> None:
+        # Regression: 0.0 sentinels look "recent" on a freshly booted host
+        # whose monotonic clock is still below the refresh interval.
+        entry = types.SimpleNamespace(
+            entry_id="e1",
+            title="t",
+            data={"host": "h", "port": 8000, "api_key": "k"},
+            options={},
+        )
+        coord = coord_module.OMLXDataUpdateCoordinator(object(), entry)
+        self.assertEqual(coord._alltime_fetched_at, float("-inf"))
+        self.assertEqual(coord._device_info_fetched_at, float("-inf"))
+        self.assertEqual(coord._models_fetched_at, float("-inf"))
 
     async def test_first_poll_merges_all_endpoints(self) -> None:
         coord = self._make_coordinator()

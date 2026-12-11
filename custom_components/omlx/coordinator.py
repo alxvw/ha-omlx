@@ -185,12 +185,14 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.api_key: str = entry.data.get(CONF_API_KEY, "")
         self.use_https: bool = bool(entry.data.get(CONF_USE_HTTPS, False))
         self.verify_ssl: bool = bool(entry.data.get(CONF_VERIFY_SSL, True))
+        # -inf so the first poll is always due, even on a host that booted
+        # moments ago (monotonic() can be < ALLTIME_REFRESH_INTERVAL then).
         self._alltime_data: dict[str, Any] | None = None
-        self._alltime_fetched_at = 0.0
+        self._alltime_fetched_at = float("-inf")
         self._device_info_data: dict[str, Any] | None = None
-        self._device_info_fetched_at = 0.0
+        self._device_info_fetched_at = float("-inf")
         self._models_total: int | None = None
-        self._models_fetched_at = 0.0
+        self._models_fetched_at = float("-inf")
         interval = normalize_interval(
             entry.options.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL)
         )
