@@ -21,6 +21,8 @@ STATS_PATH = "/admin/api/stats"
 DEVICE_INFO_PATH = "/admin/api/device-info"
 MODELS_PATH = "/admin/api/models"
 REQUEST_TIMEOUT = 10
+# Admin actions (e.g. model reload) can legitimately take longer than a stats read.
+ACTION_TIMEOUT = 30
 
 # All-time stats change slowly; refresh them at most this often (seconds)
 # instead of on every poll, to halve request load on low-power hardware.

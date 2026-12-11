@@ -19,6 +19,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
+    ACTION_TIMEOUT,
     ALLTIME_REFRESH_INTERVAL,
     CONF_API_KEY,
     CONF_HOST,
@@ -231,7 +232,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             async with session.post(
                 url,
                 headers=headers,
-                timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
+                timeout=aiohttp.ClientTimeout(total=ACTION_TIMEOUT),
                 **ssl_kwargs,
             ) as response:
                 response.raise_for_status()
