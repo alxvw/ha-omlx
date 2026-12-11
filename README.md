@@ -79,13 +79,6 @@ all-time stats.
 If a poll fails, entities go unavailable and recover on the next successful
 poll.
 
-## Buttons
-
-- **Reload models**: rescan the model directories.
-- **Clear session stats** / **Clear all-time stats**: reset the respective
-  counters.
-- **Clear SSD cache** / **Clear hot cache**: empty the respective KV cache.
-
 Memory and cache values are numeric byte sensors, so they graph normally in
 Home Assistant. They suggest a GiB display unit and also expose a
 `human_readable` attribute (e.g. `209.27 MiB`, `116.89 GiB`).
@@ -93,6 +86,13 @@ Home Assistant. They suggest a GiB display unit and also expose a
 Token counters are numeric in millions of tokens (`M tokens`, graphable) with
 `human_readable` (auto K/M/G) and exact `raw_value` attributes. Uptime is
 stored in seconds but suggested for display in minutes.
+
+## Buttons
+
+- **Reload models**: rescan the model directories.
+- **Clear session stats** / **Clear all-time stats**: reset the respective
+  counters.
+- **Clear SSD cache** / **Clear hot cache**: empty the respective KV cache.
 
 ## Readable values with graphs
 
@@ -138,9 +138,9 @@ Assistant host comes from Home Assistant core:
   entity per hour. If you do not need long-term graphs for a sensor, turn
   off **Include in statistics** in that entity's settings.
 - To reduce recorder load overall: raise the update interval, disable
-  statistics for sensors you do not graph, or exclude the integration in
-  your recorder configuration (`purge_include` / `exclude` under the
-  `recorder:` section of `configuration.yaml`).
+  statistics for sensors you do not graph, or exclude this integration's
+  entities via the `exclude:` filter under the `recorder:` section of
+  `configuration.yaml`.
 - Changing the update interval rewrites the config entry (one small
   `.storage` write per change); nothing else in this integration writes to
   storage during normal polling.
