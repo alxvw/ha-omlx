@@ -80,8 +80,9 @@ A History Graph card on the same numeric entity keeps the graph.
 - The stats endpoint requires the **main** API key; sub keys return 401.
 - If the API key is rotated or rejected, Home Assistant prompts you to
   re-authenticate instead of retrying forever.
-- If the server is unreachable, polling backs off exponentially (up to the
-  1-hour maximum) instead of hammering it at your chosen interval.
+- If the server is unreachable, polling backs off exponentially — starting
+  at least 60 s out regardless of your refresh setting, up to the 1-hour
+  maximum — instead of hammering it at your chosen interval.
 - **Download diagnostics** on the device page includes the stats payload with
   the API key redacted.
 - Home Assistant stores config-entry secrets in `.storage/core.config_entries`

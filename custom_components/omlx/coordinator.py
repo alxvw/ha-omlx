@@ -28,6 +28,7 @@ from .const import (
     MIN_UPDATE_INTERVAL,
     REQUEST_TIMEOUT,
     STATS_PATH,
+    UNREACHABLE_PROBE_INTERVAL,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -147,13 +148,26 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.update_interval = timedelta(seconds=seconds)
 
     def _record_failure(self) -> None:
-        """Back off the poll interval after a failed fetch (capped at max)."""
+        """Back off the poll interval after a failed fetch.
+
+        Probing a down server starts at least UNREACHABLE_PROBE_INTERVAL
+        out (regardless of a short configured refresh) and doubles from
+        there, capped at MAX_UPDATE_INTERVAL.
+        """
         self._consecutive_failures += 1
         backoff = min(
-            self._base_interval * 2**self._consecutive_failures,
+            max(
+                self._base_interval * 2**self._consecutive_failures,
+                UNREACHABLE_PROBE_INTERVAL,
+            ),
             MAX_UPDATE_INTERVAL,
         )
         self.update_interval = timedelta(seconds=backoff)
+        _LOGGER.debug(
+            "Fetch failed (%s in a row); next poll in %s s",
+            self._consecutive_failures,
+            backoff,
+        )
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch the latest stats.

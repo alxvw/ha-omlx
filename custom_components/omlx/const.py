@@ -21,3 +21,7 @@ REQUEST_TIMEOUT = 10
 # All-time stats change slowly; refresh them at most this often (seconds)
 # instead of on every poll, to halve request load on low-power hardware.
 ALLTIME_REFRESH_INTERVAL = 300
+
+# While the server is unreachable, probe at most this often (seconds),
+# backing off exponentially from there up to MAX_UPDATE_INTERVAL.
+UNREACHABLE_PROBE_INTERVAL = 60
