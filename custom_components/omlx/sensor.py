@@ -12,7 +12,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, UnitOfTime
+from homeassistant.const import PERCENTAGE, UnitOfInformation, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -26,7 +26,6 @@ class OMLXSensorEntityDescription(SensorEntityDescription):
     """Sensor description carrying the dotted path into the stats payload."""
 
     path: str
-    humanize_bytes: bool = False
 
 
 SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
@@ -105,14 +104,22 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         key="model_memory_used",
         name="Model memory used",
         icon="mdi:memory",
-        humanize_bytes=True,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIBIBYTES,
+        suggested_display_precision=2,
+        state_class=SensorStateClass.MEASUREMENT,
         path="active_models.model_memory_used",
     ),
     OMLXSensorEntityDescription(
         key="model_memory_max",
         name="Model memory limit",
         icon="mdi:memory",
-        humanize_bytes=True,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIBIBYTES,
+        suggested_display_precision=2,
+        state_class=SensorStateClass.MEASUREMENT,
         path="active_models.model_memory_max",
     ),
     OMLXSensorEntityDescription(
@@ -133,21 +140,33 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         key="memory_pressure_current",
         name="Memory pressure current",
         icon="mdi:memory",
-        humanize_bytes=True,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIBIBYTES,
+        suggested_display_precision=2,
+        state_class=SensorStateClass.MEASUREMENT,
         path="active_models.memory_pressure.current_bytes",
     ),
     OMLXSensorEntityDescription(
         key="memory_pressure_soft",
         name="Memory pressure soft limit",
         icon="mdi:gauge",
-        humanize_bytes=True,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIBIBYTES,
+        suggested_display_precision=2,
+        state_class=SensorStateClass.MEASUREMENT,
         path="active_models.memory_pressure.soft_bytes",
     ),
     OMLXSensorEntityDescription(
         key="memory_pressure_hard",
         name="Memory pressure hard limit",
         icon="mdi:alert",
-        humanize_bytes=True,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIBIBYTES,
+        suggested_display_precision=2,
+        state_class=SensorStateClass.MEASUREMENT,
         path="active_models.memory_pressure.hard_bytes",
     ),
     OMLXSensorEntityDescription(
@@ -167,28 +186,44 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         key="runtime_cache_size",
         name="SSD cache size",
         icon="mdi:harddisk",
-        humanize_bytes=True,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIBIBYTES,
+        suggested_display_precision=2,
+        state_class=SensorStateClass.MEASUREMENT,
         path="runtime_cache.total_size_bytes",
     ),
     OMLXSensorEntityDescription(
         key="runtime_cache_disk_max",
         name="SSD cache limit",
         icon="mdi:harddisk",
-        humanize_bytes=True,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIBIBYTES,
+        suggested_display_precision=2,
+        state_class=SensorStateClass.MEASUREMENT,
         path="runtime_cache.disk_max_bytes",
     ),
     OMLXSensorEntityDescription(
         key="runtime_cache_hot_size",
         name="Hot cache size",
         icon="mdi:flash",
-        humanize_bytes=True,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIBIBYTES,
+        suggested_display_precision=2,
+        state_class=SensorStateClass.MEASUREMENT,
         path="runtime_cache.hot_cache_size_bytes",
     ),
     OMLXSensorEntityDescription(
         key="runtime_cache_hot_max",
         name="Hot cache limit",
         icon="mdi:flash",
-        humanize_bytes=True,
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIBIBYTES,
+        suggested_display_precision=2,
+        state_class=SensorStateClass.MEASUREMENT,
         path="runtime_cache.hot_cache_max_bytes",
     ),
     OMLXSensorEntityDescription(
@@ -255,7 +290,11 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
     @property
     def native_value(self) -> Any:
         """Return the value at this sensor's path."""
-        value = value_at(self.coordinator.data or {}, self.entity_description.path)
-        if self.entity_description.humanize_bytes:
-            return human_bytes(value)
-        return value
+        return value_at(self.coordinator.data or {}, self.entity_description.path)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Expose a readable form of byte values next to the numeric state."""
+        if self.entity_description.device_class != SensorDeviceClass.DATA_SIZE:
+            return None
+        return {"human_readable": human_bytes(self.native_value)}

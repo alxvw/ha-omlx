@@ -16,8 +16,6 @@ Last tested on **oMLX 0.8.6rc1**.
 
 1. Add this repository to HACS as a **custom repository** of type
    **Integration**, then install "oMLX" and restart Home Assistant.
-   - This repo is private; HACS can still read it if you add a GitHub token in
-     HACS settings with `repo` access.
    - Or copy `custom_components/omlx` into `config/custom_components/` manually.
 2. **Settings → Devices & services → Add integration → oMLX**.
 3. Enter the server host (default `127.0.0.1`), port (default `8000`) and the
@@ -45,13 +43,17 @@ One device per configured server, with 31 sensors:
 If a poll fails, entities go unavailable and recover on the next successful
 poll.
 
-Memory and cache byte values are shown auto-scaled to the largest fitting
-binary unit (e.g. `209.27 MB`, `116.89 GB`) instead of raw bytes.
+Memory and cache values are numeric byte sensors, so they graph normally in
+Home Assistant. They suggest a GiB display unit and also expose a
+`human_readable` attribute (e.g. `209.27 MB`, `116.89 GB`).
 
 ## Notes
 
 - The stats endpoint requires the **main** API key; sub keys return 401.
 - `cache_efficiency` is passed through exactly as oMLX reports it.
 - Only `http://` is supported; put oMLX on localhost or behind your own proxy.
+- The icon is the oMLX glyph from [jundot/omlx](https://github.com/jundot/omlx),
+  used under its Apache-2.0 license for identification only. Apache-2.0 does not
+  grant trademark rights; this project is unofficial and unaffiliated.
 - HACS metadata lives in `hacs.json`; integration metadata in
   `custom_components/omlx/manifest.json`.
