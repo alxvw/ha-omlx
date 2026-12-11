@@ -1,0 +1,51 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Conectar con oMLX",
+        "description": "Añade un servidor oMLX para supervisar sus estadísticas de servicio.",
+        "data": {
+          "host": "Host",
+          "port": "Puerto",
+          "api_key": "Clave API (clave principal, opcional si la autenticación está desactivada)",
+          "use_https": "Usar HTTPS",
+          "verify_ssl": "Verificar certificado SSL"
+        }
+      },
+      "reconfigure": {
+        "title": "Volver a conectar con oMLX",
+        "description": "Actualiza la dirección o la clave API del servidor oMLX.",
+        "data": {
+          "host": "Host",
+          "port": "Puerto",
+          "api_key": "Clave API (clave principal, opcional si la autenticación está desactivada)",
+          "use_https": "Usar HTTPS",
+          "verify_ssl": "Verificar certificado SSL"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Volver a autenticar oMLX",
+        "description": "La clave API de este servidor oMLX ya no funciona. Introduce la clave principal actual.",
+        "data": {
+          "host": "Host",
+          "port": "Puerto",
+          "api_key": "Clave API (clave principal, opcional si la autenticación está desactivada)",
+          "use_https": "Usar HTTPS",
+          "verify_ssl": "Verificar certificado SSL"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "No se pudo contactar con oMLX. Comprueba el host, el puerto y la clave API.",
+      "invalid_host": "Introduce un nombre de host o una dirección IP válidos.",
+      "invalid_auth": "Error de autenticación. Comprueba la clave API de oMLX."
+    },
+    "abort": {
+      "already_configured": "Este servidor oMLX ya está configurado.",
+      "reconfigure_failed": "No se pudo cargar la entrada para reconfigurar.",
+      "reconfigure_successful": "Reconfiguración completada correctamente.",
+      "reauth_failed": "No se pudo cargar la entrada para volver a autenticar.",
+      "reauth_successful": "Autenticación renovada correctamente."
+    }
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connetti a oMLX",
+        "description": "Aggiungi un server oMLX per monitorarne le statistiche di servizio.",
+        "data": {
+          "host": "Host",
+          "port": "Porta",
+          "api_key": "Chiave API (chiave principale, facoltativa se l'autenticazione è disabilitata)",
+          "use_https": "Usa HTTPS",
+          "verify_ssl": "Verifica certificato SSL"
+        }
+      },
+      "reconfigure": {
+        "title": "Riconnetti a oMLX",
+        "description": "Aggiorna l'indirizzo o la chiave API del server oMLX.",
+        "data": {
+          "host": "Host",
+          "port": "Porta",
+          "api_key": "Chiave API (chiave principale, facoltativa se l'autenticazione è disabilitata)",
+          "use_https": "Usa HTTPS",
+          "verify_ssl": "Verifica certificato SSL"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Riautentica oMLX",
+        "description": "La chiave API di questo server oMLX non funziona più. Inserisci la chiave principale attuale.",
+        "data": {
+          "host": "Host",
+          "port": "Porta",
+          "api_key": "Chiave API (chiave principale, facoltativa se l'autenticazione è disabilitata)",
+          "use_https": "Usa HTTPS",
+          "verify_ssl": "Verifica certificato SSL"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Impossibile raggiungere oMLX. Controlla host, porta e chiave API.",
+      "invalid_host": "Inserisci un nome host o un indirizzo IP valido.",
+      "invalid_auth": "Autenticazione non riuscita. Controlla la chiave API di oMLX."
+    },
+    "abort": {
+      "already_configured": "Questo server oMLX è già configurato.",
+      "reconfigure_failed": "Impossibile caricare la voce da riconfigurare.",
+      "reconfigure_successful": "Riconfigurazione completata.",
+      "reauth_failed": "Impossibile caricare la voce da riautenticare.",
+      "reauth_successful": "Riautenticazione completata."
+    }
+  }
+}

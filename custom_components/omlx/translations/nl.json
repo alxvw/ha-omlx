@@ -1,0 +1,51 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Verbinden met oMLX",
+        "description": "Voeg een oMLX-server toe om de servicestatistieken te bewaken.",
+        "data": {
+          "host": "Host",
+          "port": "Poort",
+          "api_key": "API-sleutel (hoofdsleutel, optioneel als authenticatie is uitgeschakeld)",
+          "use_https": "HTTPS gebruiken",
+          "verify_ssl": "SSL-certificaat verifiëren"
+        }
+      },
+      "reconfigure": {
+        "title": "Opnieuw verbinden met oMLX",
+        "description": "Werk het adres of de API-sleutel van de oMLX-server bij.",
+        "data": {
+          "host": "Host",
+          "port": "Poort",
+          "api_key": "API-sleutel (hoofdsleutel, optioneel als authenticatie is uitgeschakeld)",
+          "use_https": "HTTPS gebruiken",
+          "verify_ssl": "SSL-certificaat verifiëren"
+        }
+      },
+      "reauth_confirm": {
+        "title": "oMLX opnieuw authenticeren",
+        "description": "De API-sleutel voor deze oMLX-server werkt niet meer. Voer de huidige hoofdsleutel in.",
+        "data": {
+          "host": "Host",
+          "port": "Poort",
+          "api_key": "API-sleutel (hoofdsleutel, optioneel als authenticatie is uitgeschakeld)",
+          "use_https": "HTTPS gebruiken",
+          "verify_ssl": "SSL-certificaat verifiëren"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Kon oMLX niet bereiken. Controleer host, poort en API-sleutel.",
+      "invalid_host": "Voer een geldige hostnaam of een geldig IP-adres in.",
+      "invalid_auth": "Authenticatie mislukt. Controleer de API-sleutel voor oMLX."
+    },
+    "abort": {
+      "already_configured": "Deze oMLX-server is al geconfigureerd.",
+      "reconfigure_failed": "Kon het item om opnieuw te configureren niet laden.",
+      "reconfigure_successful": "Opnieuw configureren gelukt.",
+      "reauth_failed": "Kon het item om opnieuw te authenticeren niet laden.",
+      "reauth_successful": "Opnieuw authenticeren gelukt."
+    }
+  }
+}

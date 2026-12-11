@@ -1,0 +1,51 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Mit oMLX verbinden",
+        "description": "Füge einen oMLX-Server hinzu, um seine Serving-Statistiken zu überwachen.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "api_key": "API-Schlüssel (Hauptschlüssel, optional, wenn Authentifizierung deaktiviert ist)",
+          "use_https": "HTTPS verwenden",
+          "verify_ssl": "SSL-Zertifikat überprüfen"
+        }
+      },
+      "reconfigure": {
+        "title": "Erneut mit oMLX verbinden",
+        "description": "Aktualisiere die Adresse oder den API-Schlüssel des oMLX-Servers.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "api_key": "API-Schlüssel (Hauptschlüssel, optional, wenn Authentifizierung deaktiviert ist)",
+          "use_https": "HTTPS verwenden",
+          "verify_ssl": "SSL-Zertifikat überprüfen"
+        }
+      },
+      "reauth_confirm": {
+        "title": "oMLX erneut authentifizieren",
+        "description": "Der API-Schlüssel für diesen oMLX-Server funktioniert nicht mehr. Gib den aktuellen Hauptschlüssel ein.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "api_key": "API-Schlüssel (Hauptschlüssel, optional, wenn Authentifizierung deaktiviert ist)",
+          "use_https": "HTTPS verwenden",
+          "verify_ssl": "SSL-Zertifikat überprüfen"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "oMLX konnte nicht erreicht werden. Überprüfe Host, Port und API-Schlüssel.",
+      "invalid_host": "Gib einen gültigen Hostnamen oder eine IP-Adresse ein.",
+      "invalid_auth": "Authentifizierung fehlgeschlagen. Überprüfe den API-Schlüssel für oMLX."
+    },
+    "abort": {
+      "already_configured": "Dieser oMLX-Server ist bereits konfiguriert.",
+      "reconfigure_failed": "Der Eintrag zur Neukonfiguration konnte nicht geladen werden.",
+      "reconfigure_successful": "Erfolgreich neu konfiguriert.",
+      "reauth_failed": "Der Eintrag zur erneuten Authentifizierung konnte nicht geladen werden.",
+      "reauth_successful": "Erneute Authentifizierung erfolgreich."
+    }
+  }
+}
