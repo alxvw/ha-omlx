@@ -7,7 +7,7 @@ from datetime import timedelta
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory, UnitOfTime
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -53,6 +53,16 @@ class OMLXUpdateIntervalNumber(CoordinatorEntity, NumberEntity):
         self._attr_native_value = normalize_interval(
             entry.options.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL)
         )
+        self._last_signature = None
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Write state only when the interval or availability changed."""
+        signature = (self.native_value, self.coordinator.last_update_success)
+        if signature == self._last_signature:
+            return
+        self._last_signature = signature
+        self.async_write_ha_state()
 
     async def async_set_native_value(self, value: float) -> None:
         """Apply a new interval and persist it in the config entry."""

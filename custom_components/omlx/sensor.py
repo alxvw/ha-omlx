@@ -13,7 +13,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, UnitOfInformation, UnitOfTime
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -325,6 +325,25 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
         self.entity_description = description
         self._attr_unique_id = f"{entry.entry_id}_{description.key}"
         self._attr_device_info = coordinator.device_info
+        self._last_signature = None
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Write state only when this sensor's value or availability changed.
+
+        Keeps frequent polling cheap: with always_update=False the
+        coordinator still notifies on any data change (e.g. uptime ticks
+        every second), but unchanged sensors skip the state write.
+        """
+        signature = (
+            self.native_value,
+            self.extra_state_attributes,
+            self.coordinator.last_update_success,
+        )
+        if signature == self._last_signature:
+            return
+        self._last_signature = signature
+        self.async_write_ha_state()
 
     @property
     def _scale_divisor(self) -> float:

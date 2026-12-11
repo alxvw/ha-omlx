@@ -26,9 +26,11 @@ Last tested on **oMLX 0.8.6rc1**.
 
 ## Update interval
 
-The device exposes an **Update interval** number entity (5–3600 seconds, step 5,
-default 30 s). Changing it applies immediately and is persisted in the config
-entry, so it survives restarts.
+The device exposes an **Update interval** number entity (1–3600 seconds, step 1,
+default 15 s). Changing it applies immediately and is persisted in the config
+entry, so it survives restarts. Intervals below 5 s work, but on low-power
+hardware they increase recorder/database load from frequently changing
+counters (uptime, tokens under load).
 
 ## Entities
 
