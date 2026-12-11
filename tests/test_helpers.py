@@ -99,6 +99,11 @@ def _install_stubs() -> None:
     const_module.UnitOfInformation = UnitOfInformation
     const_module.UnitOfTime = UnitOfTime
 
+    class EntityCategory:
+        CONFIG = "config"
+
+    const_module.EntityCategory = EntityCategory
+
     exceptions = _stub_module("homeassistant.exceptions")
 
     class ConfigEntryAuthFailed(Exception):
@@ -173,6 +178,19 @@ def _install_stubs() -> None:
 
     button_pkg.ButtonEntity = ButtonEntity
     button_pkg.ButtonEntityDescription = ButtonEntityDescription
+
+    number_pkg = _stub_module("homeassistant.components.number")
+
+    class NumberMode:
+        BOX = "box"
+
+    class NumberEntity:
+        @property
+        def native_value(self):
+            return self._attr_native_value
+
+    number_pkg.NumberEntity = NumberEntity
+    number_pkg.NumberMode = NumberMode
 
     entity_platform = _stub_module("homeassistant.helpers.entity_platform")
     entity_platform.AddEntitiesCallback = object
@@ -768,6 +786,145 @@ class ButtonTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             await ent.async_press()
         self.assertEqual(calls, [])
+
+
+class NumberEntityTests(unittest.IsolatedAsyncioTestCase):
+    """Interval initialization and change wiring for the number entity."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from custom_components.omlx import number as number_module
+
+        cls.number = number_module
+
+    def _make(self, coordinator, entry):
+        ent = self.number.OMLXUpdateIntervalNumber(coordinator, entry)
+        self.writes: list[int] = []
+        ent.async_write_ha_state = lambda: self.writes.append(1)
+        updates: list[tuple] = []
+        ent.hass = types.SimpleNamespace(
+            config_entries=types.SimpleNamespace(
+                async_update_entry=lambda e, options=None: updates.append(
+                    (e, options)
+                )
+            )
+        )
+        return ent, updates
+
+    def _coordinator(self):
+        class FakeCoordinator:
+            def __init__(self) -> None:
+                self.device_info = {}
+                self.interval_calls: list[int] = []
+                self.refresh_calls = 0
+
+            def set_update_interval(self, seconds) -> None:
+                self.interval_calls.append(seconds)
+
+            async def async_request_refresh(self) -> None:
+                self.refresh_calls += 1
+
+        return FakeCoordinator()
+
+    def test_initial_value_from_options(self) -> None:
+        entry = types.SimpleNamespace(entry_id="e1", options={"update_interval": 42})
+        ent, _ = self._make(self._coordinator(), entry)
+        self.assertEqual(ent.native_value, 42)
+
+    def test_initial_value_default_and_clamped(self) -> None:
+        entry = types.SimpleNamespace(entry_id="e1", options={})
+        ent, _ = self._make(self._coordinator(), entry)
+        self.assertEqual(ent.native_value, 15)
+        entry = types.SimpleNamespace(
+            entry_id="e1", options={"update_interval": 99999}
+        )
+        ent, _ = self._make(self._coordinator(), entry)
+        self.assertEqual(ent.native_value, 3600)
+
+    async def test_set_value_persists_applies_and_refreshes(self) -> None:
+        coord = self._coordinator()
+        entry = types.SimpleNamespace(entry_id="e1", options={})
+        ent, updates = self._make(coord, entry)
+        await ent.async_set_native_value(7.9)
+        self.assertEqual(coord.interval_calls, [7])
+        self.assertEqual(updates[0][1], {"update_interval": 7})
+        self.assertEqual(ent.native_value, 7)
+        self.assertEqual(coord.refresh_calls, 1)
+        self.assertEqual(len(self.writes), 1)
+
+
+class AsyncPostTests(unittest.IsolatedAsyncioTestCase):
+    """Error mapping and TLS kwargs for coordinator.async_post."""
+
+    def setUp(self) -> None:
+        self.post_calls: list[tuple] = []
+        self.mode = "ok"
+        test_case = self
+
+        class FakeResp:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def raise_for_status(self) -> None:
+                if test_case.mode == "401":
+                    raise sys.modules["aiohttp"].ClientResponseError(status=401)
+                if test_case.mode == "500":
+                    raise sys.modules["aiohttp"].ClientResponseError(status=500)
+
+        class FakeSession:
+            def post(self_, url, **kwargs):
+                test_case.post_calls.append((url, kwargs))
+                if test_case.mode == "conn":
+                    raise sys.modules["aiohttp"].ClientConnectionError("down")
+                return FakeResp()
+
+        self._orig_get_session = coord_module.async_get_clientsession
+        coord_module.async_get_clientsession = lambda hass: FakeSession()
+        self.addCleanup(
+            setattr,
+            coord_module,
+            "async_get_clientsession",
+            self._orig_get_session,
+        )
+
+    def _make_coord(self, use_https=True, verify_ssl=False):
+        coord = coord_module.OMLXDataUpdateCoordinator.__new__(
+            coord_module.OMLXDataUpdateCoordinator
+        )
+        coord.hass = object()
+        coord.host = "h"
+        coord.port = 8443
+        coord.api_key = "k"
+        coord.use_https = use_https
+        coord.verify_ssl = verify_ssl
+        return coord
+
+    async def test_post_success_ssl_kwarg(self) -> None:
+        coord = self._make_coord(use_https=True, verify_ssl=False)
+        await coord.async_post("/admin/api/reload")
+        url, kwargs = self.post_calls[-1]
+        self.assertTrue(url.startswith("https://h:8443/"))
+        self.assertIs(kwargs["ssl"], False)
+        self.assertEqual(kwargs["timeout"].total, 30)
+
+    async def test_post_auth_error(self) -> None:
+        coord = self._make_coord(use_https=False)
+        self.mode = "401"
+        error = sys.modules["homeassistant.exceptions"].HomeAssistantError
+        with self.assertRaises(error) as ctx:
+            await coord.async_post("/admin/api/reload")
+        self.assertIn("Authentication failed", str(ctx.exception))
+
+    async def test_post_connection_error(self) -> None:
+        coord = self._make_coord(use_https=False)
+        self.mode = "conn"
+        error = sys.modules["homeassistant.exceptions"].HomeAssistantError
+        with self.assertRaises(error) as ctx:
+            await coord.async_post("/admin/api/reload")
+        self.assertIn("Could not reach", str(ctx.exception))
 
 
 if __name__ == "__main__":
