@@ -28,6 +28,7 @@ from .const import (
     MIN_UPDATE_INTERVAL,
     REQUEST_TIMEOUT,
     STATS_PATH,
+    UNREACHABLE_MAX_PROBE_INTERVAL,
     UNREACHABLE_PROBE_INTERVAL,
 )
 
@@ -152,7 +153,8 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Probing a down server starts at least UNREACHABLE_PROBE_INTERVAL
         out (regardless of a short configured refresh) and doubles from
-        there, capped at MAX_UPDATE_INTERVAL.
+        there, capped at UNREACHABLE_MAX_PROBE_INTERVAL (or the configured
+        interval if that is longer, so probing never speeds up).
         """
         self._consecutive_failures += 1
         backoff = min(
@@ -160,7 +162,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._base_interval * 2**self._consecutive_failures,
                 UNREACHABLE_PROBE_INTERVAL,
             ),
-            MAX_UPDATE_INTERVAL,
+            max(UNREACHABLE_MAX_PROBE_INTERVAL, self._base_interval),
         )
         self.update_interval = timedelta(seconds=backoff)
         _LOGGER.debug(

@@ -12,39 +12,60 @@ Last tested on **oMLX 0.8.6rc1**.
 > real oMLX server, but treat it as experimental: read it, test it, and keep
 > backups. No warranty, no affiliation with oMLX.
 
+## Features
+
+- 32 sensors per server: session and all-time counters, speeds, memory, cache.
+- Adjustable polling interval (number entity, default 15 s).
+- Human-readable values that still graph (see below).
+- Reconfigure and re-authentication flows built in.
+- Diagnostics download with the API key redacted.
+- Efficient polling: all-time stats throttled, unchanged sensors not rewritten,
+  and exponential backoff while the server is unreachable.
+
 ## Install
 
-1. Add this repository to HACS as a **custom repository** of type
-   **Integration**, then install "oMLX" and restart Home Assistant.
-   - Or copy `custom_components/omlx` into `config/custom_components/` manually.
+1. In HACS, add this repository as a **custom repository** of type
+   **Integration**:
+
+   ```
+   https://github.com/alxvw/ha-omlx
+   ```
+
+   Then install "oMLX (Unofficial)" and restart Home Assistant. (The
+   repository is public, so no GitHub token is needed.)
+   - Or copy `custom_components/omlx` into `config/custom_components/`
+     manually.
 2. **Settings → Devices & services → Add integration → oMLX**.
 3. Enter the server host (default `127.0.0.1`), port (default `8000`) and the
    **main** oMLX API key. Leave the key empty if authentication is disabled.
    The key is stored by Home Assistant in its config entry, not in this repo.
-   To change host, port or key later, open the device in **Settings → Devices &
-   services** and choose **Reconfigure** — no need to delete the integration.
+
+To change host, port or key later, open the device in
+**Settings → Devices & services** and choose **Reconfigure** — no need to
+delete the integration. If the key is rotated or rejected, Home Assistant
+prompts you to re-authenticate instead.
 
 ## Update interval
 
-The device exposes an **Update interval** number entity (1–3600 seconds, step 1,
-default 15 s). Changing it applies immediately and is persisted in the config
-entry, so it survives restarts. Intervals below 5 s work, but on low-power
-hardware they increase recorder/database load from frequently changing
-counters (uptime, tokens under load).
+The device exposes an **Update interval** number entity (1–3600 seconds,
+step 1, default 15 s). Changing it applies immediately and is persisted in
+the config entry, so it survives restarts. Intervals below 5 s work, but on
+low-power hardware they increase recorder/database load from frequently
+changing counters (uptime, tokens under load).
 
 ## Entities
 
 One device per configured server, with 32 sensors:
 
-- Current **session** (counters reset when the oMLX process restarts): requests,
-  total tokens served, prompt/completion/cached tokens, cache efficiency,
-  prefill/generation speed, uptime, active/waiting requests, model memory use
-  and limit, memory-pressure bytes and level, SSD/hot cache sizes, limits and
-  entry counts.
+- Current **session** (counters reset when the oMLX process restarts): total
+  tokens served, requests, prompt/completion/cached tokens, cache efficiency,
+  prefill and generation speed, uptime, active and waiting requests, loaded
+  model count, model memory used and limit, memory-pressure values and level,
+  plus SSD/hot cache sizes, limits and entry counts.
 - **All-time** copies (prefixed "All-time") of the traffic and performance
   counters, fetched with `?scope=alltime`. Session stats are fetched on every
-  poll; all-time stats refresh at most every 5 minutes to keep request load low
-  on low-power hardware.
+  poll; all-time stats refresh at most every 5 minutes to keep request load
+  low on low-power hardware.
 
 If a poll fails, entities go unavailable and recover on the next successful
 poll.
@@ -54,8 +75,8 @@ Home Assistant. They suggest a GiB display unit and also expose a
 `human_readable` attribute (e.g. `209.27 MB`, `116.89 GB`).
 
 Token counters are numeric in millions of tokens (`M tokens`, graphable) with
-`human_readable` (auto K/M) and exact `raw_value` attributes. Uptime is stored
-in seconds but suggested for display in minutes.
+`human_readable` (auto K/M/G) and exact `raw_value` attributes. Uptime is
+stored in seconds but suggested for display in minutes.
 
 ## Readable values with graphs
 
@@ -64,7 +85,6 @@ Keep the sensor numeric for graphs and show the readable attribute next to it:
 ```yaml
 type: entities
 entities:
-  - entity: sensor.YOUR_MODEL_MEMORY_USED
   - type: attribute
     entity: sensor.YOUR_MODEL_MEMORY_USED
     attribute: human_readable
@@ -75,23 +95,54 @@ Or in a Markdown card:
 `{{ state_attr('sensor.YOUR_MODEL_MEMORY_USED', 'human_readable') }}`.
 A History Graph card on the same numeric entity keeps the graph.
 
+## Behavior when the server is unreachable
+
+- Sensors become unavailable; they recover automatically on the next
+  successful poll.
+- Polling backs off exponentially instead of retrying at your chosen
+  interval: probes start at least 60 s apart (regardless of your refresh
+  setting), then double — 60 s, 60 s, 120 s, 240 s, and so on — up to
+  30 minutes (or your configured interval, if that is longer).
+- The first successful poll resets probing to your normal interval.
+- At Home Assistant startup with the server already down, Home Assistant's
+  own setup-retry backoff applies.
+- An authentication rejection (HTTP 401/403) does not enter this loop:
+  Home Assistant prompts you to re-authenticate.
+
+## Storage and recorder impact
+
+This integration writes no files itself. The storage it causes on the Home
+Assistant host comes from Home Assistant core:
+
+- The recorder stores a state row whenever a sensor's value actually
+  changes. Unchanged sensors are not rewritten (the integration only writes
+  state when a value, its readable attributes, or availability change).
+- Long-term statistics rows are generated by the recorder for sensors with
+  a state class (counters and measurements) — roughly a handful of rows per
+  entity per hour. If you do not need long-term graphs for a sensor, turn
+  off **Include in statistics** in that entity's settings.
+- To reduce recorder load overall: raise the update interval, disable
+  statistics for sensors you do not graph, or exclude the integration in
+  your recorder configuration (`purge_include` / `exclude` under the
+  `recorder:` section of `configuration.yaml`).
+- Changing the update interval rewrites the config entry (one small
+  `.storage` write per change); nothing else in this integration writes to
+  storage during normal polling.
+
 ## Notes
 
 - The stats endpoint requires the **main** API key; sub keys return 401.
-- If the API key is rotated or rejected, Home Assistant prompts you to
-  re-authenticate instead of retrying forever.
-- If the server is unreachable, polling backs off exponentially — starting
-  at least 60 s out regardless of your refresh setting, up to the 1-hour
-  maximum — instead of hammering it at your chosen interval.
-- **Download diagnostics** on the device page includes the stats payload with
-  the API key redacted.
-- Home Assistant stores config-entry secrets in `.storage/core.config_entries`
-  as plain text (standard for all integrations). The key is masked in the UI;
-  protect your config directory and backups.
+- Home Assistant stores config-entry secrets in
+  `.storage/core.config_entries` as plain text (standard for all
+  integrations). The key is masked in the UI; protect your config directory
+  and backups.
 - `cache_efficiency` is passed through exactly as oMLX reports it.
-- Only `http://` is supported; put oMLX on localhost or behind your own proxy.
+- Only `http://` is supported; put oMLX on localhost or behind your own
+  proxy.
+- **Download diagnostics** on the device page includes the stats payload
+  with the API key redacted.
 - The icon is the oMLX glyph from [jundot/omlx](https://github.com/jundot/omlx),
-  used under its Apache-2.0 license for identification only. Apache-2.0 does not
-  grant trademark rights; this project is unofficial and unaffiliated.
+  used under its Apache-2.0 license for identification only. Apache-2.0 does
+  not grant trademark rights; this project is unofficial and unaffiliated.
 - HACS metadata lives in `hacs.json`; integration metadata in
   `custom_components/omlx/manifest.json`.

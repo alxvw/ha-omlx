@@ -23,5 +23,6 @@ REQUEST_TIMEOUT = 10
 ALLTIME_REFRESH_INTERVAL = 300
 
 # While the server is unreachable, probe at most this often (seconds),
-# backing off exponentially from there up to MAX_UPDATE_INTERVAL.
+# backing off exponentially from there up to the cap below.
 UNREACHABLE_PROBE_INTERVAL = 60
+UNREACHABLE_MAX_PROBE_INTERVAL = 1800
