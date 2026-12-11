@@ -7,6 +7,7 @@ import math
 import time
 from datetime import timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
@@ -35,6 +36,32 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def parse_host_port(value: str) -> tuple[str, int | None]:
+    """Split a pasted host, host:port, or URL into (host, port or None)."""
+    value = str(value).strip()
+    if "://" in value:
+        try:
+            parsed = urlsplit(value)
+            hostname = parsed.hostname or ""
+        except ValueError:
+            return "", None
+        try:
+            return hostname, parsed.port
+        except ValueError:
+            return hostname, None
+
+    value = value.split("/", 1)[0]
+    if value.startswith("[") and "]" in value:
+        host, _, rest = value[1:].partition("]")
+        port = rest[1:] if rest.startswith(":") else ""
+        return host, int(port) if port.isdigit() else None
+    if value.count(":") == 1:
+        host, _, port = value.partition(":")
+        if port.isdigit() and host:
+            return host, int(port)
+    return value, None
 
 
 def base_url(host: str, port: int, use_https: bool = False) -> str:
@@ -125,7 +152,9 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Poll oMLX stats and keep entities in sync."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
-        self.host: str = entry.data[CONF_HOST]
+        # Normalize at startup so entries stored by older versions with a
+        # pasted "host:port" or bracketed IPv6 host still connect.
+        self.host: str = parse_host_port(entry.data[CONF_HOST])[0]
         self.port: int = entry.data[CONF_PORT]
         self.api_key: str = entry.data.get(CONF_API_KEY, "")
         self.use_https: bool = bool(entry.data.get(CONF_USE_HTTPS, False))

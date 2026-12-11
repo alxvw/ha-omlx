@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from typing import Any
-from urllib.parse import urlsplit
 
 import aiohttp
 import voluptuous as vol
@@ -27,7 +26,7 @@ from .const import (
     DEFAULT_PORT,
     DOMAIN,
 )
-from .coordinator import async_fetch_stats
+from .coordinator import async_fetch_stats, parse_host_port
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,28 +43,6 @@ DATA_SCHEMA = vol.Schema(
         vol.Optional(CONF_VERIFY_SSL, default=True): BooleanSelector(),
     }
 )
-
-
-def parse_host_port(value: str) -> tuple[str, int | None]:
-    """Split a pasted host, host:port, or URL into (host, port or None)."""
-    value = str(value).strip()
-    if "://" in value:
-        parsed = urlsplit(value)
-        try:
-            return parsed.hostname or "", parsed.port
-        except ValueError:
-            return parsed.hostname or "", None
-
-    value = value.split("/", 1)[0]
-    if value.startswith("[") and "]" in value:
-        host, _, rest = value[1:].partition("]")
-        port = rest[1:] if rest.startswith(":") else ""
-        return host, int(port) if port.isdigit() else None
-    if value.count(":") == 1:
-        host, _, port = value.partition(":")
-        if port.isdigit() and host:
-            return host, int(port)
-    return value, None
 
 
 def _connection_from_input(
