@@ -1,0 +1,21 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to oMLX",
+        "description": "Add an oMLX server to monitor its serving statistics.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "api_key": "API key (main key, optional if auth is disabled)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach oMLX. Check the host, port and API key."
+    },
+    "abort": {
+      "already_configured": "This oMLX server is already configured."
+    }
+  }
+}

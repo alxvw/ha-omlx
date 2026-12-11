@@ -1,0 +1,96 @@
+"""API client and data coordinator for oMLX."""
+
+from __future__ import annotations
+
+import logging
+from datetime import timedelta
+from typing import Any
+
+import aiohttp
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+
+from .const import (
+    CONF_API_KEY,
+    CONF_HOST,
+    CONF_PORT,
+    CONF_UPDATE_INTERVAL,
+    DEFAULT_UPDATE_INTERVAL,
+    DOMAIN,
+    REQUEST_TIMEOUT,
+    STATS_PATH,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+
+async def async_fetch_stats(
+    hass: HomeAssistant,
+    host: str,
+    port: int,
+    api_key: str = "",
+    scope: str = "session",
+) -> dict[str, Any]:
+    """Fetch one stats payload from an oMLX server."""
+    url = f"http://{host}:{port}{STATS_PATH}?scope={scope}"
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    session = async_get_clientsession(hass)
+
+    async with session.get(
+        url, headers=headers, timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)
+    ) as response:
+        response.raise_for_status()
+        data = await response.json(content_type=None)
+
+    if not isinstance(data, dict):
+        raise ValueError("Unexpected stats response")
+    return data
+
+
+def value_at(data: dict[str, Any], path: str) -> Any:
+    """Read a dotted path from nested stats JSON."""
+    value: Any = data
+    for key in path.split("."):
+        if not isinstance(value, dict):
+            return None
+        value = value.get(key)
+    return value
+
+
+class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+    """Poll oMLX stats and keep entities in sync."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.host: str = entry.data[CONF_HOST]
+        self.port: int = entry.data[CONF_PORT]
+        self.api_key: str = entry.data.get(CONF_API_KEY, "")
+        interval = entry.options.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL)
+
+        self.device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name=entry.title,
+            manufacturer="oMLX",
+            model="oMLX server",
+        )
+        super().__init__(
+            hass,
+            logger=_LOGGER,
+            name=f"{DOMAIN} {self.host}:{self.port}",
+            update_interval=timedelta(seconds=interval),
+        )
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        """Fetch the latest stats."""
+        try:
+            data = await async_fetch_stats(
+                self.hass, self.host, self.port, self.api_key
+            )
+            data["alltime"] = await async_fetch_stats(
+                self.hass, self.host, self.port, self.api_key, scope="alltime"
+            )
+            return data
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            raise UpdateFailed(f"Error fetching oMLX stats: {err}") from err

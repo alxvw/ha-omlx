@@ -1,0 +1,51 @@
+# oMLX for Home Assistant
+
+HACS integration that polls an [oMLX](https://github.com/jundot/omlx) server's
+`/admin/api/stats` endpoint and exposes its statistics as Home Assistant
+entities. The polling interval is adjustable from HA itself via a number entity.
+
+> **100% vibe coded.** Every file in this repository was written by an AI
+> assistant through conversation — no human typed the code. It works against a
+> real oMLX server, but treat it as experimental: read it, test it, and keep
+> backups. No warranty, no affiliation with oMLX.
+
+## Install
+
+1. Add this repository to HACS as a **custom repository** of type
+   **Integration**, then install "oMLX" and restart Home Assistant.
+   - This repo is private; HACS can still read it if you add a GitHub token in
+     HACS settings with `repo` access.
+   - Or copy `custom_components/omlx` into `config/custom_components/` manually.
+2. **Settings → Devices & services → Add integration → oMLX**.
+3. Enter the server host (default `127.0.0.1`), port (default `8000`) and the
+   **main** oMLX API key. Leave the key empty if authentication is disabled.
+   The key is stored by Home Assistant in its config entry, not in this repo.
+
+## Update interval
+
+The device exposes an **Update interval** number entity (5–3600 seconds, step 5,
+default 60 s). Changing it applies immediately and is persisted in the config
+entry, so it survives restarts.
+
+## Entities
+
+One device per configured server, with 31 sensors:
+
+- Current **session** (counters reset when the oMLX process restarts): requests,
+  total tokens served, prompt/completion/cached tokens, cache efficiency,
+  prefill/generation speed, uptime, active/waiting requests, model memory use
+  and limit, memory-pressure bytes and level, SSD/hot cache sizes, limits and
+  entry counts.
+- **All-time** copies (prefixed "All-time") of the traffic and performance
+  counters, fetched with `?scope=alltime`. Each poll makes two requests.
+
+If a poll fails, entities go unavailable and recover on the next successful
+poll.
+
+## Notes
+
+- The stats endpoint requires the **main** API key; sub keys return 401.
+- `cache_efficiency` is passed through exactly as oMLX reports it.
+- Only `http://` is supported; put oMLX on localhost or behind your own proxy.
+- HACS metadata lives in `hacs.json`; integration metadata in
+  `custom_components/omlx/manifest.json`.

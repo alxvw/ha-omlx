@@ -1,0 +1,19 @@
+"""Constants for the oMLX integration."""
+
+DOMAIN = "omlx"
+
+CONF_HOST = "host"
+CONF_PORT = "port"
+CONF_API_KEY = "api_key"
+CONF_UPDATE_INTERVAL = "update_interval"
+
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8000
+DEFAULT_UPDATE_INTERVAL = 60
+
+MIN_UPDATE_INTERVAL = 5
+MAX_UPDATE_INTERVAL = 3600
+STEP_UPDATE_INTERVAL = 5
+
+STATS_PATH = "/admin/api/stats"
+REQUEST_TIMEOUT = 10

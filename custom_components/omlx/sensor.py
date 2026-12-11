@@ -1,0 +1,265 @@
+"""Sensors exposing oMLX serving statistics."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from typing import Any
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import UnitOfInformation, UnitOfTime
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .const import DOMAIN
+from .coordinator import OMLXDataUpdateCoordinator, value_at
+
+
+@dataclass(frozen=True, kw_only=True)
+class OMLXSensorEntityDescription(SensorEntityDescription):
+    """Sensor description carrying the dotted path into the stats payload."""
+
+    path: str
+
+
+SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
+    OMLXSensorEntityDescription(
+        key="total_tokens_served",
+        name="Total tokens served",
+        icon="mdi:counter",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        path="total_tokens_served",
+    ),
+    OMLXSensorEntityDescription(
+        key="total_requests",
+        name="Total requests",
+        icon="mdi:counter",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        path="total_requests",
+    ),
+    OMLXSensorEntityDescription(
+        key="total_prompt_tokens",
+        name="Total prompt tokens",
+        icon="mdi:text",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        path="total_prompt_tokens",
+    ),
+    OMLXSensorEntityDescription(
+        key="total_completion_tokens",
+        name="Total completion tokens",
+        icon="mdi:text",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        path="total_completion_tokens",
+    ),
+    OMLXSensorEntityDescription(
+        key="total_cached_tokens",
+        name="Total cached tokens",
+        icon="mdi:content-save",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        path="total_cached_tokens",
+    ),
+    OMLXSensorEntityDescription(
+        key="cache_efficiency",
+        name="Cache efficiency",
+        icon="mdi:percent",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        path="cache_efficiency",
+    ),
+    OMLXSensorEntityDescription(
+        key="avg_prefill_tps",
+        name="Average prefill speed",
+        native_unit_of_measurement="tok/s",
+        icon="mdi:speedometer",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        path="avg_prefill_tps",
+    ),
+    OMLXSensorEntityDescription(
+        key="avg_generation_tps",
+        name="Average generation speed",
+        native_unit_of_measurement="tok/s",
+        icon="mdi:speedometer",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        path="avg_generation_tps",
+    ),
+    OMLXSensorEntityDescription(
+        key="uptime_seconds",
+        name="Uptime",
+        icon="mdi:timer-outline",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        path="uptime_seconds",
+    ),
+    OMLXSensorEntityDescription(
+        key="model_memory_used",
+        name="Model memory used",
+        icon="mdi:memory",
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        path="active_models.model_memory_used",
+    ),
+    OMLXSensorEntityDescription(
+        key="model_memory_max",
+        name="Model memory limit",
+        icon="mdi:memory",
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        path="active_models.model_memory_max",
+    ),
+    OMLXSensorEntityDescription(
+        key="total_active_requests",
+        name="Active requests",
+        icon="mdi:progress-clock",
+        state_class=SensorStateClass.MEASUREMENT,
+        path="active_models.total_active_requests",
+    ),
+    OMLXSensorEntityDescription(
+        key="total_waiting_requests",
+        name="Waiting requests",
+        icon="mdi:clock-outline",
+        state_class=SensorStateClass.MEASUREMENT,
+        path="active_models.total_waiting_requests",
+    ),
+    OMLXSensorEntityDescription(
+        key="memory_pressure_current",
+        name="Memory pressure current",
+        icon="mdi:memory",
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        path="active_models.memory_pressure.current_bytes",
+    ),
+    OMLXSensorEntityDescription(
+        key="memory_pressure_soft",
+        name="Memory pressure soft limit",
+        icon="mdi:gauge",
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        path="active_models.memory_pressure.soft_bytes",
+    ),
+    OMLXSensorEntityDescription(
+        key="memory_pressure_hard",
+        name="Memory pressure hard limit",
+        icon="mdi:alert",
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        path="active_models.memory_pressure.hard_bytes",
+    ),
+    OMLXSensorEntityDescription(
+        key="memory_pressure_level",
+        name="Memory pressure level",
+        icon="mdi:memory",
+        path="active_models.memory_pressure.pressure_level",
+    ),
+    OMLXSensorEntityDescription(
+        key="runtime_cache_files",
+        name="SSD cache files",
+        icon="mdi:file-multiple",
+        state_class=SensorStateClass.MEASUREMENT,
+        path="runtime_cache.total_num_files",
+    ),
+    OMLXSensorEntityDescription(
+        key="runtime_cache_size",
+        name="SSD cache size",
+        icon="mdi:harddisk",
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        path="runtime_cache.total_size_bytes",
+    ),
+    OMLXSensorEntityDescription(
+        key="runtime_cache_disk_max",
+        name="SSD cache limit",
+        icon="mdi:harddisk",
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        path="runtime_cache.disk_max_bytes",
+    ),
+    OMLXSensorEntityDescription(
+        key="runtime_cache_hot_size",
+        name="Hot cache size",
+        icon="mdi:flash",
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        path="runtime_cache.hot_cache_size_bytes",
+    ),
+    OMLXSensorEntityDescription(
+        key="runtime_cache_hot_max",
+        name="Hot cache limit",
+        icon="mdi:flash",
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        path="runtime_cache.hot_cache_max_bytes",
+    ),
+    OMLXSensorEntityDescription(
+        key="runtime_cache_hot_entries",
+        name="Hot cache entries",
+        icon="mdi:cached",
+        state_class=SensorStateClass.MEASUREMENT,
+        path="runtime_cache.hot_cache_entries",
+    ),
+)
+
+# Cumulative counterparts of the traffic/performance counters.
+_ALLTIME_KEYS = frozenset(
+    {
+        "total_tokens_served",
+        "total_requests",
+        "total_prompt_tokens",
+        "total_completion_tokens",
+        "total_cached_tokens",
+        "cache_efficiency",
+        "avg_prefill_tps",
+        "avg_generation_tps",
+    }
+)
+ALLTIME_SENSORS: tuple[OMLXSensorEntityDescription, ...] = tuple(
+    replace(
+        description,
+        key=f"alltime_{description.key}",
+        name=f"All-time {description.name}",
+        path=f"alltime.{description.path}",
+    )
+    for description in SENSORS
+    if description.key in _ALLTIME_KEYS
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+) -> None:
+    """Create oMLX stat sensors."""
+    coordinator: OMLXDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
+    async_add_entities(
+        OMLXSensor(coordinator, entry, description)
+        for description in (*SENSORS, *ALLTIME_SENSORS)
+    )
+
+
+class OMLXSensor(CoordinatorEntity, SensorEntity):
+    """A single value from the oMLX stats payload."""
+
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        coordinator: OMLXDataUpdateCoordinator,
+        entry: ConfigEntry,
+        description: OMLXSensorEntityDescription,
+    ) -> None:
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._attr_unique_id = f"{entry.entry_id}_{description.key}"
+        self._attr_device_info = coordinator.device_info
+
+    @property
+    def native_value(self) -> Any:
+        """Return the value at this sensor's path."""
+        return value_at(self.coordinator.data or {}, self.entity_description.path)
