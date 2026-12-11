@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import time
 from datetime import timedelta
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -263,113 +264,144 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             backoff,
         )
 
+    def _raise_fetch_error(self, err: BaseException) -> NoReturn:
+        """Map a session fetch failure to the proper exception."""
+        if isinstance(err, asyncio.CancelledError):
+            raise err
+        if isinstance(err, aiohttp.ClientResponseError) and err.status in (401, 403):
+            raise ConfigEntryAuthFailed(
+                "Authentication failed; check the oMLX API key"
+            ) from err
+        self._record_failure()
+        raise UpdateFailed(f"Error fetching oMLX stats: {err}") from err
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch the latest stats.
 
-        Session stats are fetched on every poll. All-time stats change
-        slowly, so they are refreshed at most every
-        ALLTIME_REFRESH_INTERVAL seconds to save requests; a transient
-        failure then keeps the previous all-time data instead of failing
-        the whole update.
+        Session stats are fetched on every poll. All-time stats and the
+        discovered-model count refresh at most every
+        ALLTIME_REFRESH_INTERVAL seconds, and device info (static
+        hardware) is fetched once. Due fetches run concurrently with the
+        session fetch so a slow endpoint cannot stack timeouts serially.
+        A transient all-time failure keeps the previous data instead of
+        failing the whole update.
         """
-        try:
-            data = await async_fetch_stats(
-                self.hass,
-                self.host,
-                self.port,
-                self.api_key,
-                use_https=self.use_https,
-                verify_ssl=self.verify_ssl,
-            )
-        except aiohttp.ClientResponseError as err:
-            if err.status in (401, 403):
-                raise ConfigEntryAuthFailed(
-                    "Authentication failed; check the oMLX API key"
-                ) from err
-            self._record_failure()
-            raise UpdateFailed(f"Error fetching oMLX stats: {err}") from err
-        except (aiohttp.ClientError, TimeoutError, TypeError, ValueError) as err:
-            self._record_failure()
-            raise UpdateFailed(f"Error fetching oMLX stats: {err}") from err
-
         now = time.monotonic()
-        if (
+        alltime_due = (
             self._alltime_data is None
             or now - self._alltime_fetched_at >= ALLTIME_REFRESH_INTERVAL
-        ):
-            try:
-                alltime = await async_fetch_stats(
+        )
+        device_due = self._device_info_data is None and (
+            now - self._device_info_fetched_at >= ALLTIME_REFRESH_INTERVAL
+        )
+        models_due = now - self._models_fetched_at >= ALLTIME_REFRESH_INTERVAL
+
+        fetches: list[tuple[str, Any]] = [
+            (
+                "session",
+                async_fetch_stats(
                     self.hass,
                     self.host,
                     self.port,
                     self.api_key,
-                    scope="alltime",
                     use_https=self.use_https,
                     verify_ssl=self.verify_ssl,
+                ),
+            )
+        ]
+        if alltime_due:
+            fetches.append(
+                (
+                    "alltime",
+                    async_fetch_stats(
+                        self.hass,
+                        self.host,
+                        self.port,
+                        self.api_key,
+                        scope="alltime",
+                        use_https=self.use_https,
+                        verify_ssl=self.verify_ssl,
+                    ),
                 )
-            except aiohttp.ClientResponseError as err:
-                if err.status in (401, 403):
+            )
+        if device_due:
+            fetches.append(
+                (
+                    "device",
+                    async_fetch_json(
+                        self.hass,
+                        self.host,
+                        self.port,
+                        self.api_key,
+                        DEVICE_INFO_PATH,
+                        use_https=self.use_https,
+                        verify_ssl=self.verify_ssl,
+                    ),
+                )
+            )
+        if models_due:
+            fetches.append(
+                (
+                    "models",
+                    async_fetch_json(
+                        self.hass,
+                        self.host,
+                        self.port,
+                        self.api_key,
+                        MODELS_PATH,
+                        use_https=self.use_https,
+                        verify_ssl=self.verify_ssl,
+                    ),
+                )
+            )
+
+        results = await asyncio.gather(
+            *(coro for _, coro in fetches), return_exceptions=True
+        )
+        by_label = dict(zip((label for label, _ in fetches), results, strict=True))
+
+        session_result = by_label["session"]
+        if isinstance(session_result, BaseException):
+            self._raise_fetch_error(session_result)
+        data = session_result
+
+        if alltime_due:
+            alltime_result = by_label["alltime"]
+            if isinstance(alltime_result, BaseException):
+                if isinstance(alltime_result, aiohttp.ClientResponseError) and (
+                    alltime_result.status in (401, 403)
+                ):
                     raise ConfigEntryAuthFailed(
                         "Authentication failed; check the oMLX API key"
-                    ) from err
+                    ) from alltime_result
                 if self._alltime_data is None:
                     self._record_failure()
                     raise UpdateFailed(
-                        f"Error fetching oMLX stats: {err}"
-                    ) from err
+                        f"Error fetching oMLX stats: {alltime_result}"
+                    ) from alltime_result
                 _LOGGER.debug(
-                    "All-time stats refresh failed, keeping previous data: %s", err
-                )
-            except (aiohttp.ClientError, TimeoutError, TypeError, ValueError) as err:
-                if self._alltime_data is None:
-                    self._record_failure()
-                    raise UpdateFailed(
-                        f"Error fetching oMLX stats: {err}"
-                    ) from err
-                _LOGGER.debug(
-                    "All-time stats refresh failed, keeping previous data: %s", err
+                    "All-time stats refresh failed, keeping previous data: %s",
+                    alltime_result,
                 )
             else:
-                self._alltime_data = alltime
+                self._alltime_data = alltime_result
             self._alltime_fetched_at = now
 
-        # Device info is static hardware data: fetch once, retry slowly.
-        if self._device_info_data is None and (
-            now - self._device_info_fetched_at >= ALLTIME_REFRESH_INTERVAL
-        ):
-            try:
-                info = await async_fetch_json(
-                    self.hass,
-                    self.host,
-                    self.port,
-                    self.api_key,
-                    DEVICE_INFO_PATH,
-                    use_https=self.use_https,
-                    verify_ssl=self.verify_ssl,
-                )
-            except (aiohttp.ClientError, TimeoutError, TypeError, ValueError) as err:
-                _LOGGER.debug("Device info fetch failed: %s", err)
+        if device_due:
+            device_result = by_label["device"]
+            if isinstance(device_result, BaseException):
+                _LOGGER.debug("Device info fetch failed: %s", device_result)
             else:
-                info.pop("owner_hash", None)
-                self._device_info_data = info
+                device_result.pop("owner_hash", None)
+                self._device_info_data = device_result
             self._device_info_fetched_at = now
 
-        # Total discovered-model count changes rarely; same slow cadence.
-        if now - self._models_fetched_at >= ALLTIME_REFRESH_INTERVAL:
-            try:
-                payload = await async_fetch_json(
-                    self.hass,
-                    self.host,
-                    self.port,
-                    self.api_key,
-                    MODELS_PATH,
-                    use_https=self.use_https,
-                    verify_ssl=self.verify_ssl,
-                )
-            except (aiohttp.ClientError, TimeoutError, TypeError, ValueError) as err:
-                _LOGGER.debug("Models fetch failed: %s", err)
+        if models_due:
+            models_result = by_label["models"]
+            if isinstance(models_result, BaseException):
+                _LOGGER.debug("Models fetch failed: %s", models_result)
             else:
-                models = payload.get("models")
+                models = models_result.get("models")
                 if isinstance(models, list):
                     self._models_total = len(models)
             self._models_fetched_at = now

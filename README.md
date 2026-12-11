@@ -148,7 +148,8 @@ Assistant host comes from Home Assistant core:
 
 ## License
 
-GNU General Public License v3.0 or later (GPL-3.0-or-later). See `LICENSE`.
+Copyright (C) 2026 alxvw. Licensed under the GNU General Public License
+v3.0 or later (GPL-3.0-or-later). See `LICENSE`.
 The oMLX icon in `custom_components/omlx/brand/` remains under its upstream
 Apache-2.0 terms (see Notes).
 
