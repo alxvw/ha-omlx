@@ -441,6 +441,8 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if device_due:
             device_result = by_label["device"]
             if isinstance(device_result, BaseException):
+                if isinstance(device_result, asyncio.CancelledError):
+                    raise device_result
                 _LOGGER.debug("Device info fetch failed: %s", device_result)
             else:
                 device_result.pop("owner_hash", None)
@@ -450,6 +452,8 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if models_due:
             models_result = by_label["models"]
             if isinstance(models_result, BaseException):
+                if isinstance(models_result, asyncio.CancelledError):
+                    raise models_result
                 _LOGGER.debug("Models fetch failed: %s", models_result)
             else:
                 models = models_result.get("models")
