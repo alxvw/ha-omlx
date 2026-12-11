@@ -1,6 +1,7 @@
 # oMLX for Home Assistant (Unofficial)
 
-Unofficial HACS integration that polls an [oMLX](https://github.com/jundot/omlx)
+Unofficial integration for Home Assistant's built-in Marketplace (formerly
+HACS) that polls an [oMLX](https://github.com/jundot/omlx)
 server's `/admin/api/stats` endpoint and exposes its statistics as Home
 Assistant entities. The polling interval is adjustable from HA itself via a
 number entity. This project is not affiliated with or endorsed by oMLX.
@@ -24,8 +25,8 @@ Last tested on **oMLX 0.8.6rc1**.
 
 ## Install
 
-1. In HACS, add this repository as a **custom repository** of type
-   **Integration**:
+1. In the Marketplace (formerly HACS), add this repository as a **custom
+   repository** of type **Integration**:
 
    ```
    https://github.com/alxvw/ha-omlx
@@ -153,5 +154,6 @@ Apache-2.0 terms (see Notes).
 - The icon is the oMLX glyph from [jundot/omlx](https://github.com/jundot/omlx),
   used under its Apache-2.0 license for identification only. Apache-2.0 does
   not grant trademark rights; this project is unofficial and unaffiliated.
-- HACS metadata lives in `hacs.json`; integration metadata in
+- Marketplace metadata lives in `hacs.json` (the filename is retained for
+  compatibility); integration metadata in
   `custom_components/omlx/manifest.json`.
