@@ -16,7 +16,7 @@ jobs:
       - name: Install ruff
         run: pip install "ruff==0.17.7"
       - name: Lint
-        run: ruff check custom_components
+        run: ruff check custom_components tests
       - name: Compile
         run: python -m compileall -q custom_components
       - name: Validate JSON
