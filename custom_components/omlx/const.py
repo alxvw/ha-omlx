@@ -18,6 +18,8 @@ MAX_UPDATE_INTERVAL = 3600
 STEP_UPDATE_INTERVAL = 1
 
 STATS_PATH = "/admin/api/stats"
+DEVICE_INFO_PATH = "/admin/api/device-info"
+MODELS_PATH = "/admin/api/models"
 REQUEST_TIMEOUT = 10
 
 # All-time stats change slowly; refresh them at most this often (seconds)

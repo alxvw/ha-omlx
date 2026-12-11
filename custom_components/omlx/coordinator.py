@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -26,9 +26,11 @@ from .const import (
     CONF_USE_HTTPS,
     CONF_VERIFY_SSL,
     DEFAULT_UPDATE_INTERVAL,
+    DEVICE_INFO_PATH,
     DOMAIN,
     MAX_UPDATE_INTERVAL,
     MIN_UPDATE_INTERVAL,
+    MODELS_PATH,
     REQUEST_TIMEOUT,
     STATS_PATH,
     UNREACHABLE_MAX_PROBE_INTERVAL,
@@ -71,17 +73,17 @@ def base_url(host: str, port: int, use_https: bool = False) -> str:
     return f"{scheme}://{netloc}:{port}"
 
 
-async def async_fetch_stats(
+async def async_fetch_json(
     hass: HomeAssistant,
     host: str,
     port: int,
-    api_key: str = "",
-    scope: str = "session",
+    api_key: str,
+    path: str,
     use_https: bool = False,
     verify_ssl: bool = True,
 ) -> dict[str, Any]:
-    """Fetch one stats payload from an oMLX server."""
-    url = f"{base_url(host, port, use_https)}{STATS_PATH}?scope={scope}"
+    """GET a JSON object from an oMLX admin endpoint."""
+    url = f"{base_url(host, port, use_https)}{path}"
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     session = async_get_clientsession(hass)
     ssl_kwargs = {"ssl": False} if use_https and not verify_ssl else {}
@@ -96,8 +98,29 @@ async def async_fetch_stats(
         data = await response.json(content_type=None)
 
     if not isinstance(data, dict):
-        raise TypeError("Unexpected stats response")
+        raise TypeError("Unexpected response from oMLX")
     return data
+
+
+async def async_fetch_stats(
+    hass: HomeAssistant,
+    host: str,
+    port: int,
+    api_key: str = "",
+    scope: str = "session",
+    use_https: bool = False,
+    verify_ssl: bool = True,
+) -> dict[str, Any]:
+    """Fetch one stats payload from an oMLX server."""
+    return await async_fetch_json(
+        hass,
+        host,
+        port,
+        api_key,
+        f"{STATS_PATH}?scope={scope}",
+        use_https=use_https,
+        verify_ssl=verify_ssl,
+    )
 
 
 def value_at(data: dict[str, Any], path: str) -> Any:
@@ -161,6 +184,10 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.verify_ssl: bool = bool(entry.data.get(CONF_VERIFY_SSL, True))
         self._alltime_data: dict[str, Any] | None = None
         self._alltime_fetched_at = 0.0
+        self._device_info_data: dict[str, Any] | None = None
+        self._device_info_fetched_at = 0.0
+        self._models_total: int | None = None
+        self._models_fetched_at = 0.0
         interval = normalize_interval(
             entry.options.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL)
         )
@@ -187,6 +214,31 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._base_interval = seconds
         self._consecutive_failures = 0
         self.update_interval = timedelta(seconds=seconds)
+
+    async def async_post(self, action_path: str) -> None:
+        """POST to an admin action endpoint, raising HomeAssistantError."""
+        url = f"{base_url(self.host, self.port, self.use_https)}{action_path}"
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        session = async_get_clientsession(self.hass)
+        ssl_kwargs = {"ssl": False} if self.use_https and not self.verify_ssl else {}
+        try:
+            async with session.post(
+                url,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
+                **ssl_kwargs,
+            ) as response:
+                response.raise_for_status()
+        except aiohttp.ClientResponseError as err:
+            if err.status in (401, 403):
+                raise HomeAssistantError(
+                    "Authentication failed; check the oMLX API key"
+                ) from err
+            raise HomeAssistantError(
+                f"oMLX action failed (HTTP {err.status})"
+            ) from err
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise HomeAssistantError("Could not reach the oMLX server") from err
 
     def _record_failure(self) -> None:
         """Back off the poll interval after a failed fetch.
@@ -281,9 +333,52 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._alltime_data = alltime
             self._alltime_fetched_at = now
 
+        # Device info is static hardware data: fetch once, retry slowly.
+        if self._device_info_data is None and (
+            now - self._device_info_fetched_at >= ALLTIME_REFRESH_INTERVAL
+        ):
+            try:
+                info = await async_fetch_json(
+                    self.hass,
+                    self.host,
+                    self.port,
+                    self.api_key,
+                    DEVICE_INFO_PATH,
+                    use_https=self.use_https,
+                    verify_ssl=self.verify_ssl,
+                )
+            except (aiohttp.ClientError, TimeoutError, TypeError, ValueError) as err:
+                _LOGGER.debug("Device info fetch failed: %s", err)
+            else:
+                info.pop("owner_hash", None)
+                self._device_info_data = info
+            self._device_info_fetched_at = now
+
+        # Total discovered-model count changes rarely; same slow cadence.
+        if now - self._models_fetched_at >= ALLTIME_REFRESH_INTERVAL:
+            try:
+                payload = await async_fetch_json(
+                    self.hass,
+                    self.host,
+                    self.port,
+                    self.api_key,
+                    MODELS_PATH,
+                    use_https=self.use_https,
+                    verify_ssl=self.verify_ssl,
+                )
+            except (aiohttp.ClientError, TimeoutError, TypeError, ValueError) as err:
+                _LOGGER.debug("Models fetch failed: %s", err)
+            else:
+                models = payload.get("models")
+                if isinstance(models, list):
+                    self._models_total = len(models)
+            self._models_fetched_at = now
+
         if self._consecutive_failures:
             self._consecutive_failures = 0
             self.update_interval = timedelta(seconds=self._base_interval)
 
         data["alltime"] = self._alltime_data
+        data["device_info"] = self._device_info_data
+        data["models_total"] = self._models_total
         return data

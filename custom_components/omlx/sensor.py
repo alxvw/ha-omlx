@@ -257,6 +257,37 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         path="runtime_cache.hot_cache_entries",
     ),
+    OMLXSensorEntityDescription(
+        key="device_chip",
+        name="Chip",
+        icon="mdi:cpu-64-bit",
+        path="device_info.chip_name",
+    ),
+    OMLXSensorEntityDescription(
+        key="device_gpu_cores",
+        name="GPU cores",
+        icon="mdi:video-3d",
+        state_class=SensorStateClass.MEASUREMENT,
+        path="device_info.gpu_cores",
+    ),
+    OMLXSensorEntityDescription(
+        key="device_memory",
+        name="Total memory",
+        icon="mdi:memory",
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIBIBYTES,
+        suggested_display_precision=2,
+        state_class=SensorStateClass.MEASUREMENT,
+        path="device_info.memory_gb",
+    ),
+    OMLXSensorEntityDescription(
+        key="total_models",
+        name="Discovered models",
+        icon="mdi:apps",
+        state_class=SensorStateClass.MEASUREMENT,
+        path="models_total",
+    ),
 )
 
 # Token counters are scaled to millions for display (unit "M tokens").
@@ -347,23 +378,30 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
         return 1_000_000 if base_key in _TOKEN_KEYS else 1
 
     @property
+    def _scale_multiplier(self) -> float:
+        """Device memory is reported in GiB; convert to bytes for data_size."""
+        return 1024**3 if self.entity_description.key == "device_memory" else 1
+
+    @property
     def native_value(self) -> Any:
         """Return the value at this sensor's path."""
         value = value_at(self.coordinator.data or {}, self.entity_description.path)
         if self.entity_description.list_count:
             return len(value) if isinstance(value, list) else None
-        divisor = self._scale_divisor
-        if divisor != 1 and isinstance(value, (int, float)) and not isinstance(value, bool):
-            return round(value / divisor, 6)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            divisor = self._scale_divisor
+            if divisor != 1:
+                return round(value / divisor, 6)
+            multiplier = self._scale_multiplier
+            if multiplier != 1:
+                return value * multiplier
         return value
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """Expose readable and raw forms next to the numeric state."""
         if self.entity_description.device_class == SensorDeviceClass.DATA_SIZE:
-            # Byte sensors are unscaled, so the raw value is the native value.
-            raw = value_at(self.coordinator.data or {}, self.entity_description.path)
-            readable = human_bytes(raw)
+            readable = human_bytes(self.native_value)
             return {"human_readable": readable} if readable is not None else None
         if self._scale_divisor != 1:
             raw = value_at(self.coordinator.data or {}, self.entity_description.path)

@@ -15,11 +15,13 @@ Last tested on **oMLX 0.8.6rc1**.
 
 ## Features
 
-- 32 sensors per server: session and all-time counters, speeds, memory, cache.
+- 36 sensors per server: session and all-time counters, speeds, memory,
+  cache, device info, and total discovered models.
 - Adjustable polling interval (number entity, default 15 s).
 - Human-readable values that still graph (see below).
 - Reconfigure and re-authentication flows built in.
 - Diagnostics download with the API key redacted.
+- Action buttons: reload models, restart server, clear stats/caches.
 - Efficient polling: all-time stats throttled, unchanged sensors not rewritten,
   and exponential backoff while the server is unreachable.
 
@@ -56,7 +58,7 @@ changing counters (uptime, tokens under load).
 
 ## Entities
 
-One device per configured server, with 32 sensors:
+One device per configured server, with 36 sensors:
 
 - Current **session** (counters reset when the oMLX process restarts): total
   tokens served, requests, prompt/completion/cached tokens, cache efficiency,
@@ -68,8 +70,22 @@ One device per configured server, with 32 sensors:
   poll; all-time stats refresh at most every 5 minutes to keep request load
   low on low-power hardware.
 
+Device-info sensors (chip, GPU cores, total memory) are fetched once;
+the discovered-models count refreshes every 5 minutes alongside the
+all-time stats.
+
 If a poll fails, entities go unavailable and recover on the next successful
 poll.
+
+## Buttons
+
+- **Reload models**: rescan the model directories.
+- **Restart server**: restart oMLX (only works when it runs under a
+  supervisor such as the macOS app or brew services). Sensors go
+  unavailable during the restart and recover afterwards.
+- **Clear session stats** / **Clear all-time stats**: reset the respective
+  counters.
+- **Clear SSD cache** / **Clear hot cache**: empty the respective KV cache.
 
 Memory and cache values are numeric byte sensors, so they graph normally in
 Home Assistant. They suggest a GiB display unit and also expose a

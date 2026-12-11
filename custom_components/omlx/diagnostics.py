@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 
 from .const import CONF_API_KEY, DOMAIN
 
-TO_REDACT = {CONF_API_KEY}
+TO_REDACT = {CONF_API_KEY, "owner_hash"}
 
 
 async def async_get_config_entry_diagnostics(
