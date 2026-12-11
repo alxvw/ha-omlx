@@ -12,7 +12,9 @@ import sys
 import time
 import types
 import unittest
+from dataclasses import dataclass
 from datetime import timedelta
+from enum import Enum
 from typing import Generic, TypeVar
 
 
@@ -81,6 +83,21 @@ def _install_stubs() -> None:
 
     core = _stub_module("homeassistant.core")
     core.HomeAssistant = object
+    core.callback = lambda func: func
+
+    const_module = _stub_module("homeassistant.const")
+
+    class UnitOfInformation:
+        BYTES = "B"
+        GIBIBYTES = "GiB"
+
+    class UnitOfTime:
+        SECONDS = "s"
+        MINUTES = "min"
+
+    const_module.PERCENTAGE = "%"
+    const_module.UnitOfInformation = UnitOfInformation
+    const_module.UnitOfTime = UnitOfTime
 
     exceptions = _stub_module("homeassistant.exceptions")
 
@@ -112,6 +129,54 @@ def _install_stubs() -> None:
 
     diagnostics_pkg.async_redact_data = _async_redact_data
 
+    sensor_pkg = _stub_module("homeassistant.components.sensor")
+
+    class SensorDeviceClass(str, Enum):
+        DURATION = "duration"
+        DATA_SIZE = "data_size"
+
+    class SensorStateClass(str, Enum):
+        TOTAL_INCREASING = "total_increasing"
+        MEASUREMENT = "measurement"
+
+    @dataclass(frozen=True, kw_only=True)
+    class SensorEntityDescription:
+        key: str = ""
+        name: str | None = None
+        icon: str | None = None
+        device_class: object = None
+        native_unit_of_measurement: object = None
+        suggested_unit_of_measurement: object = None
+        suggested_display_precision: int | None = None
+        state_class: object = None
+        entity_registry_enabled_default: bool = True
+        entity_category: object = None
+
+    class SensorEntity:
+        pass
+
+    sensor_pkg.SensorDeviceClass = SensorDeviceClass
+    sensor_pkg.SensorStateClass = SensorStateClass
+    sensor_pkg.SensorEntityDescription = SensorEntityDescription
+    sensor_pkg.SensorEntity = SensorEntity
+
+    button_pkg = _stub_module("homeassistant.components.button")
+
+    @dataclass(frozen=True, kw_only=True)
+    class ButtonEntityDescription:
+        key: str = ""
+        name: str | None = None
+        icon: str | None = None
+
+    class ButtonEntity:
+        pass
+
+    button_pkg.ButtonEntity = ButtonEntity
+    button_pkg.ButtonEntityDescription = ButtonEntityDescription
+
+    entity_platform = _stub_module("homeassistant.helpers.entity_platform")
+    entity_platform.AddEntitiesCallback = object
+
     _stub_module("homeassistant.helpers")
     aiohttp_client = _stub_module("homeassistant.helpers.aiohttp_client")
     aiohttp_client.async_get_clientsession = lambda hass: None
@@ -134,8 +199,16 @@ def _install_stubs() -> None:
     class UpdateFailed(Exception):
         pass
 
+    class CoordinatorEntity:
+        def __init__(self, coordinator) -> None:
+            self.coordinator = coordinator
+
+        def _handle_coordinator_update(self) -> None:
+            self.async_write_ha_state()
+
     update_coordinator.DataUpdateCoordinator = DataUpdateCoordinator
     update_coordinator.UpdateFailed = UpdateFailed
+    update_coordinator.CoordinatorEntity = CoordinatorEntity
 
     voluptuous = _stub_module("voluptuous")
     voluptuous.Schema = lambda schema=None, *args, **kwargs: schema
@@ -586,6 +659,115 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["type"], "update_abort")
         self.assertEqual(result["data"]["api_key"], "new")
         self.assertTrue(result["data"]["verify_ssl"])
+
+
+class SensorEntityTests(unittest.TestCase):
+    """Scaling, attributes and change detection for OMLXSensor."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from custom_components.omlx import sensor as sensor_module
+
+        cls.sensor = sensor_module
+
+    def _make(self, key, data, last_update_success=True):
+        coord = types.SimpleNamespace(
+            data=data,
+            last_update_success=last_update_success,
+            device_info={},
+        )
+        desc = next(
+            d
+            for d in (*self.sensor.SENSORS, *self.sensor.ALLTIME_SENSORS)
+            if d.key == key
+        )
+        ent = self.sensor.OMLXSensor.__new__(self.sensor.OMLXSensor)
+        ent.coordinator = coord
+        ent.entity_description = desc
+        ent._last_signature = None
+        writes: list[int] = []
+        ent.async_write_ha_state = lambda: writes.append(1)
+        return ent, coord, writes
+
+    def test_token_scaling_session_and_alltime(self) -> None:
+        data = {
+            "total_tokens_served": 45008437,
+            "alltime": {"total_tokens_served": 45008437},
+        }
+        ent, _, _ = self._make("total_tokens_served", data)
+        self.assertEqual(ent.native_value, 45.008437)
+        ent, _, _ = self._make("alltime_total_tokens_served", data)
+        self.assertEqual(ent.native_value, 45.008437)
+
+    def test_device_memory_multiplier_and_attribute(self) -> None:
+        ent, _, _ = self._make(
+            "device_memory", {"device_info": {"memory_gb": 16}}
+        )
+        self.assertEqual(ent.native_value, 16 * 1024**3)
+        self.assertEqual(
+            ent.extra_state_attributes, {"human_readable": "16.00 GiB"}
+        )
+
+    def test_dedup_skips_unchanged_writes(self) -> None:
+        ent, coord, writes = self._make("total_requests", {"total_requests": 5})
+        ent._handle_coordinator_update()
+        ent._handle_coordinator_update()
+        self.assertEqual(len(writes), 1)
+        coord.data = {"total_requests": 6}
+        ent._handle_coordinator_update()
+        self.assertEqual(len(writes), 2)
+        coord.last_update_success = False
+        ent._handle_coordinator_update()
+        self.assertEqual(len(writes), 3)
+
+
+class ButtonTests(unittest.IsolatedAsyncioTestCase):
+    """Press wiring for OMLXButton."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from custom_components.omlx import button as button_module
+
+        cls.button = button_module
+
+    def _make_button(self, coordinator, desc=None):
+        ent = self.button.OMLXButton.__new__(self.button.OMLXButton)
+        ent.coordinator = coordinator
+        ent.entity_description = desc or self.button.BUTTONS[0]
+        return ent
+
+    async def test_press_posts_then_refreshes(self) -> None:
+        calls: list[tuple] = []
+
+        class FakeCoord:
+
+            async def async_post(self, path):
+                calls.append(("post", path))
+
+            async def async_refresh(self):
+                calls.append(("refresh",))
+
+        for desc in self.button.BUTTONS:
+            ent = self._make_button(FakeCoord(), desc)
+            calls.clear()
+            await ent.async_press()
+            self.assertEqual(calls, [("post", desc.path), ("refresh",)])
+
+    async def test_press_failure_propagates_without_refresh(self) -> None:
+        calls: list[tuple] = []
+
+        class FailCoord:
+
+            async def async_post(self, path):
+                raise RuntimeError("boom")
+
+            async def async_refresh(self):
+                calls.append(("refresh",))
+
+        ent = self._make_button(FailCoord())
+        with self.assertRaises(RuntimeError):
+            await ent.async_press()
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":
