@@ -95,6 +95,8 @@ def _assistant_content_from_response(
     """Build assistant content (incl. tool calls) from a completions reply."""
     try:
         choice = response["choices"][0]["message"]
+        if not isinstance(choice, dict):
+            raise TypeError("message is not an object")
     except (KeyError, IndexError, TypeError) as err:
         raise HomeAssistantError(
             "Unexpected response from the oMLX server"
@@ -119,7 +121,7 @@ def _assistant_content_from_response(
             if raw_id := raw_call.get("id"):
                 kwargs["id"] = raw_id
             tool_calls.append(ToolInput(**kwargs))
-        except (KeyError, TypeError, ValueError) as err:
+        except (AttributeError, KeyError, TypeError, ValueError) as err:
             raise HomeAssistantError(
                 "Model returned an invalid tool call"
             ) from err

@@ -1294,6 +1294,34 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
             feature.CONTROL,
         )
 
+    def test_malformed_responses_become_home_assistant_error(self) -> None:
+        error = sys.modules["homeassistant.exceptions"].HomeAssistantError
+        bad_responses = [
+            {},
+            {"choices": []},
+            {"choices": [{"message": None}]},
+            {"choices": [{"message": {"tool_calls": [{"function": "x"}]}}]},
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "tool_calls": [
+                                {
+                                    "function": {
+                                        "name": "t",
+                                        "arguments": "not json",
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        ]
+        for response in bad_responses:
+            with self.subTest(response=response), self.assertRaises(error):
+                self.conv._assistant_content_from_response("agent", response)
+
     async def test_no_model_available(self) -> None:
         class FakeCoordinator:
             def conversation_model(self):
