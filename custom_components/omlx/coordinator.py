@@ -34,6 +34,7 @@ from .const import (
     MODELS_PATH,
     REQUEST_TIMEOUT,
     STATS_PATH,
+    UNREACHABLE_GRACE_INTERVAL,
     UNREACHABLE_MAX_PROBE_INTERVAL,
     UNREACHABLE_PROBE_INTERVAL,
 )
@@ -194,6 +195,8 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._base_interval = interval
         self._consecutive_failures = 0
+        self._failure_since: float | None = None
+        self._post_grace_failures = 0
 
         self.device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
@@ -214,6 +217,8 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Set the base poll interval and clear any failure backoff."""
         self._base_interval = seconds
         self._consecutive_failures = 0
+        self._failure_since = None
+        self._post_grace_failures = 0
         self.update_interval = timedelta(seconds=seconds)
 
     async def async_post(self, action_path: str) -> None:
@@ -244,19 +249,25 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _record_failure(self) -> None:
         """Back off the poll interval after a failed fetch.
 
-        Probing a down server starts at least UNREACHABLE_PROBE_INTERVAL
-        out (regardless of a short configured refresh) and doubles from
-        there, capped at UNREACHABLE_MAX_PROBE_INTERVAL (or the configured
-        interval if that is longer, so probing never speeds up).
+        For the first UNREACHABLE_GRACE_INTERVAL seconds of an outage,
+        keep probing at max(configured interval, UNREACHABLE_PROBE_
+        INTERVAL). After that, double the probe interval per failure,
+        capped at UNREACHABLE_MAX_PROBE_INTERVAL (or the configured
+        interval if longer, so probing never speeds up).
         """
+        now = time.monotonic()
+        if self._failure_since is None:
+            self._failure_since = now
         self._consecutive_failures += 1
-        backoff = min(
-            max(
-                self._base_interval * 2**self._consecutive_failures,
-                UNREACHABLE_PROBE_INTERVAL,
-            ),
-            max(UNREACHABLE_MAX_PROBE_INTERVAL, self._base_interval),
-        )
+        grace_probe = max(self._base_interval, UNREACHABLE_PROBE_INTERVAL)
+        if now - self._failure_since < UNREACHABLE_GRACE_INTERVAL:
+            backoff = grace_probe
+        else:
+            self._post_grace_failures += 1
+            backoff = min(
+                grace_probe * 2**self._post_grace_failures,
+                max(UNREACHABLE_MAX_PROBE_INTERVAL, self._base_interval),
+            )
         self.update_interval = timedelta(seconds=backoff)
         _LOGGER.debug(
             "Fetch failed (%s in a row); next poll in %s s",
@@ -408,6 +419,8 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if self._consecutive_failures:
             self._consecutive_failures = 0
+            self._failure_since = None
+            self._post_grace_failures = 0
             self.update_interval = timedelta(seconds=self._base_interval)
 
         data["alltime"] = self._alltime_data

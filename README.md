@@ -113,10 +113,10 @@ A History Graph card on the same numeric entity keeps the graph.
 
 - Sensors become unavailable; they recover automatically on the next
   successful poll.
-- Polling backs off exponentially instead of retrying at your chosen
-  interval: probes start at least 60 s apart (regardless of your refresh
-  setting), then double — 60 s, 60 s, 120 s, 240 s, and so on — up to
-  30 minutes (or your configured interval, if that is longer).
+- For the first 5 minutes of an outage, probing keeps your refresh
+  interval (at most every 15 s when refresh is faster). After that it
+  backs off exponentially — doubling per failure up to 30 minutes, or
+  your configured interval if that is longer.
 - The first successful poll resets probing to your normal interval.
 - At Home Assistant startup with the server already down, Home Assistant's
   own setup-retry backoff applies.

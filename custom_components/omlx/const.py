@@ -26,7 +26,10 @@ REQUEST_TIMEOUT = 10
 # instead of on every poll, to halve request load on low-power hardware.
 ALLTIME_REFRESH_INTERVAL = 300
 
-# While the server is unreachable, probe at most this often (seconds),
-# backing off exponentially from there up to the cap below.
-UNREACHABLE_PROBE_INTERVAL = 60
+# While the server is unreachable: for the first
+# UNREACHABLE_GRACE_INTERVAL seconds, keep probing at the configured
+# interval (but at most every UNREACHABLE_PROBE_INTERVAL seconds); after
+# that, double the probe interval per failure up to the cap below.
+UNREACHABLE_GRACE_INTERVAL = 300
+UNREACHABLE_PROBE_INTERVAL = 15
 UNREACHABLE_MAX_PROBE_INTERVAL = 1800
