@@ -31,7 +31,6 @@ class OMLXSensorEntityDescription(SensorEntityDescription):
     """Sensor description carrying the dotted path into the stats payload."""
 
     path: str
-    scale_divisor: float = 1
     list_count: bool = False
 
 
@@ -43,7 +42,6 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         native_unit_of_measurement="M tokens",
         suggested_display_precision=2,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        scale_divisor=1_000_000,
         path="total_tokens_served",
     ),
     OMLXSensorEntityDescription(
@@ -60,7 +58,6 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         native_unit_of_measurement="M tokens",
         suggested_display_precision=2,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        scale_divisor=1_000_000,
         path="total_prompt_tokens",
     ),
     OMLXSensorEntityDescription(
@@ -70,7 +67,6 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         native_unit_of_measurement="M tokens",
         suggested_display_precision=2,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        scale_divisor=1_000_000,
         path="total_completion_tokens",
     ),
     OMLXSensorEntityDescription(
@@ -80,7 +76,6 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         native_unit_of_measurement="M tokens",
         suggested_display_precision=2,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        scale_divisor=1_000_000,
         path="total_cached_tokens",
     ),
     OMLXSensorEntityDescription(
@@ -347,9 +342,7 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
 
     @property
     def _scale_divisor(self) -> float:
-        """Divisor for token counters, derived from the key as a fallback."""
-        if self.entity_description.scale_divisor != 1:
-            return self.entity_description.scale_divisor
+        """Token counters are scaled to millions (unit: M tokens)."""
         base_key = self.entity_description.key.removeprefix("alltime_")
         return 1_000_000 if base_key in _TOKEN_KEYS else 1
 

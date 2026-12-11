@@ -71,7 +71,7 @@ poll.
 
 Memory and cache values are numeric byte sensors, so they graph normally in
 Home Assistant. They suggest a GiB display unit and also expose a
-`human_readable` attribute (e.g. `209.27 MB`, `116.89 GB`).
+`human_readable` attribute (e.g. `209.27 MiB`, `116.89 GiB`).
 
 Token counters are numeric in millions of tokens (`M tokens`, graphable) with
 `human_readable` (auto K/M/G) and exact `raw_value` attributes. Uptime is

@@ -93,12 +93,12 @@ def human_bytes(value: Any) -> Any:
     sign = "-" if size < 0 else ""
     size = abs(size)
     unit = "B"
-    for unit in ("B", "KB", "MB", "GB", "TB"):
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
         if size < 1024:
             break
         size /= 1024
     else:
-        unit = "PB"
+        unit = "PiB"
     return f"{sign}{size:.0f} {unit}" if unit == "B" else f"{sign}{size:.2f} {unit}"
 
 
