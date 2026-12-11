@@ -189,8 +189,17 @@ def _install_stubs() -> None:
         def native_value(self):
             return self._attr_native_value
 
+    @dataclass(frozen=True, kw_only=True)
+    class NumberEntityDescription:
+        key: str = ""
+        name: str | None = None
+        icon: str | None = None
+        setter: str = ""
+        default: int = 0
+
     number_pkg.NumberEntity = NumberEntity
     number_pkg.NumberMode = NumberMode
+    number_pkg.NumberEntityDescription = NumberEntityDescription
 
     entity_platform = _stub_module("homeassistant.helpers.entity_platform")
     entity_platform.AddEntitiesCallback = object
@@ -386,6 +395,7 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self) -> None:
         self.calls: list[tuple[str, str]] = []
+        self.session_models: list = []
         self.stats_modes = {"session": "ok", "alltime": "ok"}
         self.json_modes = {"device": "ok", "models": "ok"}
         self._orig_stats = coord_module.async_fetch_stats
@@ -411,7 +421,7 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
     ):
         self.calls.append(("stats", scope))
         self._maybe_raise(self.stats_modes[scope])
-        return {"scope": scope}
+        return {"scope": scope, "active_models": {"models": self.session_models}}
 
     async def _fake_json(
         self, hass, host, port, api_key, path, use_https=False, verify_ssl=True
@@ -444,7 +454,9 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         coord._device_info_fetched_at = float("-inf")
         coord._models_total = None
         coord._models_fetched_at = float("-inf")
-        coord._base_interval = 15
+        coord._idle_interval = 15
+        coord._loaded_interval = 5
+        coord._models_loaded = False
         coord._consecutive_failures = 0
         coord._failure_since = None
         coord._post_grace_failures = 0
@@ -468,7 +480,9 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
     async def test_first_poll_merges_all_endpoints(self) -> None:
         coord = self._make_coordinator()
         data = await coord._async_update_data()
-        self.assertEqual(data["alltime"], {"scope": "alltime"})
+        self.assertEqual(
+            data["alltime"], {"scope": "alltime", "active_models": {"models": []}}
+        )
         self.assertEqual(
             data["device_info"],
             {"chip_name": "M6", "gpu_cores": 12, "memory_gb": 16},
@@ -523,13 +537,29 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         await coord._async_update_data()
         self.assertIn(("json", "/admin/api/models"), self.calls)
 
+    async def test_loaded_interval_switching(self) -> None:
+        coord = self._make_coordinator()
+        self.session_models = []
+        await coord._async_update_data()
+        self.assertFalse(coord._models_loaded)
+        self.assertEqual(coord.update_interval, timedelta(seconds=15))
+        self.session_models = [{"id": "m"}]
+        await coord._async_update_data()
+        self.assertTrue(coord._models_loaded)
+        self.assertEqual(coord.update_interval, timedelta(seconds=5))
+        self.session_models = []
+        await coord._async_update_data()
+        self.assertEqual(coord.update_interval, timedelta(seconds=15))
+
     async def test_alltime_stale_fallback(self) -> None:
         coord = self._make_coordinator()
         await coord._async_update_data()
         self.stats_modes["alltime"] = "conn"
         coord._alltime_fetched_at = time.monotonic() - 301
         data = await coord._async_update_data()
-        self.assertEqual(data["alltime"], {"scope": "alltime"})
+        self.assertEqual(
+            data["alltime"], {"scope": "alltime", "active_models": {"models": []}}
+        )
 
     async def test_auth_failure_mapping(self) -> None:
         auth_failed = sys.modules["homeassistant.exceptions"].ConfigEntryAuthFailed
@@ -839,8 +869,10 @@ class NumberEntityTests(unittest.IsolatedAsyncioTestCase):
 
         cls.number = number_module
 
-    def _make(self, coordinator, entry):
-        ent = self.number.OMLXUpdateIntervalNumber(coordinator, entry)
+    def _make(self, coordinator, entry, desc=None):
+        ent = self.number.OMLXUpdateIntervalNumber(
+            coordinator, entry, desc or self.number.NUMBERS[0]
+        )
         self.writes: list[int] = []
         ent.async_write_ha_state = lambda: self.writes.append(1)
         updates: list[tuple] = []
@@ -858,10 +890,14 @@ class NumberEntityTests(unittest.IsolatedAsyncioTestCase):
             def __init__(self) -> None:
                 self.device_info = {}
                 self.interval_calls: list[int] = []
+                self.loaded_calls: list[int] = []
                 self.refresh_calls = 0
 
             def set_update_interval(self, seconds) -> None:
                 self.interval_calls.append(seconds)
+
+            def set_loaded_update_interval(self, seconds) -> None:
+                self.loaded_calls.append(seconds)
 
             async def async_request_refresh(self) -> None:
                 self.refresh_calls += 1
@@ -893,6 +929,19 @@ class NumberEntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ent.native_value, 7)
         self.assertEqual(coord.refresh_calls, 1)
         self.assertEqual(len(self.writes), 1)
+
+
+    async def test_loaded_number_wiring(self) -> None:
+        coord = self._coordinator()
+        entry = types.SimpleNamespace(
+            entry_id="e1", options={"loaded_update_interval": 9}
+        )
+        ent, updates = self._make(coord, entry, self.number.NUMBERS[1])
+        self.assertEqual(ent.native_value, 9)
+        await ent.async_set_native_value(3)
+        self.assertEqual(coord.loaded_calls, [3])
+        self.assertEqual(coord.interval_calls, [])
+        self.assertEqual(updates[0][1], {"loaded_update_interval": 3})
 
 
 class AsyncPostTests(unittest.IsolatedAsyncioTestCase):

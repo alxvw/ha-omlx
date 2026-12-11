@@ -18,7 +18,7 @@ server (Dec 2026).
 
 - 36 sensors per server: session and all-time counters, speeds, memory,
   cache, device info, and total discovered models.
-- Adjustable polling interval (number entity, default 15 s).
+- Adjustable polling intervals: 15 s idle / 5 s with a model loaded.
 - Human-readable values that still graph (see below).
 - Reconfigure and re-authentication flows built in.
 - Diagnostics download with the API key redacted.
@@ -51,11 +51,17 @@ prompts you to re-authenticate instead.
 
 ## Update interval
 
-The device exposes an **Update interval** number entity (1–3600 seconds,
-step 1, default 15 s). Changing it applies immediately and is persisted in
-the config entry, so it survives restarts. Intervals below 5 s work, but on
-low-power hardware they increase recorder/database load from frequently
-changing counters (uptime, tokens under load).
+Two number entities, both 1–3600 seconds in steps of 1:
+
+- **Update interval (no model loaded)** — default 15 s.
+- **Update interval (model loaded)** — default 5 s.
+
+The effective interval switches automatically based on whether the stats
+payload lists any loaded models. Changing either applies immediately (for
+the currently active state) and is persisted in the config entry, so it
+survives restarts. Intervals below 5 s work, but on low-power hardware
+they increase recorder/database load from frequently changing counters
+(uptime, tokens under load).
 
 ## Entities
 

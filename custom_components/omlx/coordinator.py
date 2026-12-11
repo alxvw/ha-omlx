@@ -23,10 +23,12 @@ from .const import (
     ALLTIME_REFRESH_INTERVAL,
     CONF_API_KEY,
     CONF_HOST,
+    CONF_LOADED_UPDATE_INTERVAL,
     CONF_PORT,
     CONF_UPDATE_INTERVAL,
     CONF_USE_HTTPS,
     CONF_VERIFY_SSL,
+    DEFAULT_LOADED_UPDATE_INTERVAL,
     DEFAULT_UPDATE_INTERVAL,
     DEVICE_INFO_PATH,
     DOMAIN,
@@ -204,10 +206,15 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._device_info_fetched_at = float("-inf")
         self._models_total: int | None = None
         self._models_fetched_at = float("-inf")
-        interval = normalize_interval(
+        self._idle_interval = normalize_interval(
             entry.options.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL)
         )
-        self._base_interval = interval
+        self._loaded_interval = normalize_interval(
+            entry.options.get(
+                CONF_LOADED_UPDATE_INTERVAL, DEFAULT_LOADED_UPDATE_INTERVAL
+            )
+        )
+        self._models_loaded = False
         self._consecutive_failures = 0
         self._failure_since: float | None = None
         self._post_grace_failures = 0
@@ -225,17 +232,30 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             hass,
             logger=_LOGGER,
             name=f"{DOMAIN} {self.host}:{self.port}",
-            update_interval=timedelta(seconds=interval),
+            update_interval=timedelta(seconds=self._idle_interval),
             always_update=False,
         )
 
-    def set_update_interval(self, seconds: int) -> None:
-        """Set the base poll interval and clear any failure backoff."""
-        self._base_interval = seconds
+    def _current_interval(self) -> int:
+        """Effective poll interval for the current loaded state."""
+        return self._loaded_interval if self._models_loaded else self._idle_interval
+
+    def _reset_failure_state(self) -> None:
         self._consecutive_failures = 0
         self._failure_since = None
         self._post_grace_failures = 0
-        self.update_interval = timedelta(seconds=seconds)
+
+    def set_update_interval(self, seconds: int) -> None:
+        """Set the no-model-loaded poll interval and clear failure backoff."""
+        self._idle_interval = seconds
+        self._reset_failure_state()
+        self.update_interval = timedelta(seconds=self._current_interval())
+
+    def set_loaded_update_interval(self, seconds: int) -> None:
+        """Set the model-loaded poll interval and clear failure backoff."""
+        self._loaded_interval = seconds
+        self._reset_failure_state()
+        self.update_interval = timedelta(seconds=self._current_interval())
 
     async def async_post(self, action_path: str) -> None:
         """POST to an admin action endpoint, raising HomeAssistantError."""
@@ -276,14 +296,15 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._failure_since is None:
             self._failure_since = now
         self._consecutive_failures += 1
-        grace_probe = max(self._base_interval, UNREACHABLE_PROBE_INTERVAL)
+        base = self._current_interval()
+        grace_probe = max(base, UNREACHABLE_PROBE_INTERVAL)
         if now - self._failure_since < UNREACHABLE_GRACE_INTERVAL:
             backoff = grace_probe
         else:
             self._post_grace_failures += 1
             backoff = min(
                 grace_probe * 2**self._post_grace_failures,
-                max(UNREACHABLE_MAX_PROBE_INTERVAL, self._base_interval),
+                max(UNREACHABLE_MAX_PROBE_INTERVAL, base),
             )
         self.update_interval = timedelta(seconds=backoff)
         _LOGGER.debug(
@@ -434,11 +455,15 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._models_total = len(models)
             self._models_fetched_at = now
 
+        active_models = data.get("active_models")
+        models_list = (
+            active_models.get("models") if isinstance(active_models, dict) else None
+        )
+        self._models_loaded = isinstance(models_list, list) and len(models_list) > 0
+
         if self._consecutive_failures:
-            self._consecutive_failures = 0
-            self._failure_since = None
-            self._post_grace_failures = 0
-            self.update_interval = timedelta(seconds=self._base_interval)
+            self._reset_failure_state()
+        self.update_interval = timedelta(seconds=self._current_interval())
 
         data["alltime"] = self._alltime_data
         data["device_info"] = self._device_info_data
