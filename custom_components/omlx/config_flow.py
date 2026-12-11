@@ -61,6 +61,12 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    def _get_entry(self) -> ConfigEntry | None:
+        """Return the config entry this flow was started for, if any."""
+        return self.hass.config_entries.async_get_entry(
+            self.context.get("entry_id", "")
+        )
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -84,16 +90,17 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                         data={CONF_HOST: host, CONF_PORT: port, CONF_API_KEY: api_key},
                     )
 
-        return self.async_show_form(
-            step_id="user", data_schema=DATA_SCHEMA, errors=errors
+        schema = (
+            self.add_suggested_values_to_schema(DATA_SCHEMA, user_input)
+            if user_input is not None
+            else DATA_SCHEMA
         )
+        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        entry: ConfigEntry | None = self.hass.config_entries.async_get_entry(
-            self.context.get("entry_id", "")
-        )
+        entry = self._get_entry()
         if entry is None:
             return self.async_abort(reason="reconfigure_failed")
 
@@ -136,6 +143,57 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
         self._reconfigure_form_shown = True
         return self.async_show_form(
             step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(DATA_SCHEMA, suggested),
+            errors=errors,
+        )
+
+    async def async_step_reauth(
+        self, entry_data: dict[str, Any]
+    ) -> ConfigFlowResult:
+        """Handle reauthentication with the stored credentials."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for updated credentials after an authentication failure."""
+        entry = self._get_entry()
+        if entry is None:
+            return self.async_abort(reason="reauth_failed")
+
+        errors: dict[str, str] = {}
+        suggested: dict[str, Any] = {
+            CONF_HOST: entry.data[CONF_HOST],
+            CONF_PORT: entry.data[CONF_PORT],
+            CONF_API_KEY: entry.data.get(CONF_API_KEY, ""),
+        }
+
+        if user_input is not None:
+            suggested = user_input
+            host = normalize_host(user_input[CONF_HOST])
+            port = user_input[CONF_PORT]
+            api_key = str(user_input.get(CONF_API_KEY, "")).strip()
+
+            if not host:
+                errors["base"] = "invalid_host"
+            else:
+                existing = self.hass.config_entries.async_entry_for_domain_unique_id(
+                    DOMAIN, f"{host}:{port}"
+                )
+                if existing is not None and existing.entry_id != entry.entry_id:
+                    return self.async_abort(reason="already_configured")
+                if error := await _async_validate(self.hass, host, port, api_key):
+                    errors["base"] = error
+                else:
+                    return self.async_update_reload_and_abort(
+                        entry,
+                        unique_id=f"{host}:{port}",
+                        title=f"{host}:{port}",
+                        data={CONF_HOST: host, CONF_PORT: port, CONF_API_KEY: api_key},
+                    )
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
             data_schema=self.add_suggested_values_to_schema(DATA_SCHEMA, suggested),
             errors=errors,
         )

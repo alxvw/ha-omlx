@@ -18,6 +18,15 @@
           "port": "Port",
           "api_key": "API key (main key, optional if auth is disabled)"
         }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate oMLX",
+        "description": "The API key for this oMLX server no longer works. Enter the current main API key.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "api_key": "API key (main key, optional if auth is disabled)"
+        }
       }
     },
     "error": {
@@ -28,7 +37,9 @@
     "abort": {
       "already_configured": "This oMLX server is already configured.",
       "reconfigure_failed": "Could not load the entry to reconfigure.",
-      "reconfigure_successful": "Successfully reconfigured."
+      "reconfigure_successful": "Successfully reconfigured.",
+      "reauth_failed": "Could not load the entry to re-authenticate.",
+      "reauth_successful": "Re-authentication successful."
     }
   }
 }

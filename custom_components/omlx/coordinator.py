@@ -11,6 +11,7 @@ from typing import Any
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -93,7 +94,7 @@ def human_count(value: Any) -> Any:
     """Abbreviate a large count with K or M."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return value
-    for unit, size in (("M", 1_000_000), ("K", 1_000)):
+    for unit, size in (("G", 1_000_000_000), ("M", 1_000_000), ("K", 1_000)):
         if abs(value) >= size:
             return f"{value / size:.2f} {unit}"
     return f"{value:.0f}"
@@ -145,7 +146,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         except aiohttp.ClientResponseError as err:
             if err.status in (401, 403):
-                raise UpdateFailed(
+                raise ConfigEntryAuthFailed(
                     "Authentication failed; check the oMLX API key"
                 ) from err
             raise UpdateFailed(f"Error fetching oMLX stats: {err}") from err

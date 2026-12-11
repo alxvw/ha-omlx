@@ -74,6 +74,8 @@ A History Graph card on the same numeric entity keeps the graph.
 ## Notes
 
 - The stats endpoint requires the **main** API key; sub keys return 401.
+- If the API key is rotated or rejected, Home Assistant prompts you to
+  re-authenticate instead of retrying forever.
 - Home Assistant stores config-entry secrets in `.storage/core.config_entries`
   as plain text (standard for all integrations). The key is masked in the UI;
   protect your config directory and backups.
