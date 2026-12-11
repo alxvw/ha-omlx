@@ -21,6 +21,8 @@ Last tested on **oMLX 0.8.6rc1**.
 3. Enter the server host (default `127.0.0.1`), port (default `8000`) and the
    **main** oMLX API key. Leave the key empty if authentication is disabled.
    The key is stored by Home Assistant in its config entry, not in this repo.
+   To change host, port or key later, open the device in **Settings → Devices &
+   services** and choose **Reconfigure** — no need to delete the integration.
 
 ## Update interval
 

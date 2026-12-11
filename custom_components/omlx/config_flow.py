@@ -36,7 +36,7 @@ DATA_SCHEMA = vol.Schema(
 
 def normalize_host(value: str) -> str:
     """Accept a host name, IP or pasted URL and return the host."""
-    value = value.strip()
+    value = str(value).strip()
     if "://" not in value:
         return value.rstrip("/")
     return urlsplit(value).hostname or ""
@@ -98,10 +98,21 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="reconfigure_failed")
 
         errors: dict[str, str] = {}
-        if user_input is not None:
+        suggested: dict[str, Any] = {
+            CONF_HOST: entry.data[CONF_HOST],
+            CONF_PORT: entry.data[CONF_PORT],
+            CONF_API_KEY: entry.data.get(CONF_API_KEY, ""),
+        }
+
+        # HA versions differ on the first call: older ones pass the entry
+        # data as user_input, newer ones pass None. Only treat user_input
+        # as a submission once the form has been shown.
+        form_shown = getattr(self, "_reconfigure_form_shown", False)
+        if user_input is not None and form_shown:
+            suggested = user_input
             host = normalize_host(user_input[CONF_HOST])
             port = user_input[CONF_PORT]
-            api_key = user_input.get(CONF_API_KEY, "").strip()
+            api_key = str(user_input.get(CONF_API_KEY, "")).strip()
 
             if not host:
                 errors["base"] = "invalid_host"
@@ -119,16 +130,12 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                         unique_id=f"{host}:{port}",
                         title=f"{host}:{port}",
                         data={CONF_HOST: host, CONF_PORT: port, CONF_API_KEY: api_key},
+                        reason="reconfigure_successful",
                     )
-        else:
-            user_input = {
-                CONF_HOST: entry.data[CONF_HOST],
-                CONF_PORT: entry.data[CONF_PORT],
-                CONF_API_KEY: entry.data.get(CONF_API_KEY, ""),
-            }
 
+        self._reconfigure_form_shown = True
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=self.add_suggested_values_to_schema(DATA_SCHEMA, user_input),
+            data_schema=self.add_suggested_values_to_schema(DATA_SCHEMA, suggested),
             errors=errors,
         )

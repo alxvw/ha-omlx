@@ -27,7 +27,8 @@
     },
     "abort": {
       "already_configured": "This oMLX server is already configured.",
-      "reconfigure_failed": "Could not load the entry to reconfigure."
+      "reconfigure_failed": "Could not load the entry to reconfigure.",
+      "reconfigure_successful": "Successfully reconfigured."
     }
   }
 }
