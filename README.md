@@ -25,7 +25,7 @@ Last tested on **oMLX 0.8.6rc1**.
 ## Update interval
 
 The device exposes an **Update interval** number entity (5–3600 seconds, step 5,
-default 60 s). Changing it applies immediately and is persisted in the config
+default 30 s). Changing it applies immediately and is persisted in the config
 entry, so it survives restarts.
 
 ## Entities
@@ -46,6 +46,24 @@ poll.
 Memory and cache values are numeric byte sensors, so they graph normally in
 Home Assistant. They suggest a GiB display unit and also expose a
 `human_readable` attribute (e.g. `209.27 MB`, `116.89 GB`).
+
+## Readable values with graphs
+
+Keep the sensor numeric for graphs and show the readable attribute next to it:
+
+```yaml
+type: entities
+entities:
+  - entity: sensor.YOUR_MODEL_MEMORY_USED
+  - type: attribute
+    entity: sensor.YOUR_MODEL_MEMORY_USED
+    attribute: human_readable
+    name: Model memory (readable)
+```
+
+Or in a Markdown card:
+`{{ state_attr('sensor.YOUR_MODEL_MEMORY_USED', 'human_readable') }}`.
+A History Graph card on the same numeric entity keeps the graph.
 
 ## Notes
 
