@@ -24,5 +24,7 @@ jobs:
           for f in $(find . -name '*.json' -not -path './.git/*'); do
             python -m json.tool "$f" > /dev/null
           done
+      - name: Check strings match English translations
+        run: python -c "import json,pathlib; assert json.loads(pathlib.Path('custom_components/omlx/strings.json').read_text()) == json.loads(pathlib.Path('custom_components/omlx/translations/en.json').read_text()), 'translations/en.json differs from strings.json'"
       - name: Unit tests
         run: python -m unittest discover -s tests
