@@ -5,6 +5,7 @@ DOMAIN = "omlx"
 CONF_HOST = "host"
 CONF_PORT = "port"
 CONF_API_KEY = "api_key"
+CONF_USE_HTTPS = "use_https"
 CONF_UPDATE_INTERVAL = "update_interval"
 
 DEFAULT_HOST = "127.0.0.1"

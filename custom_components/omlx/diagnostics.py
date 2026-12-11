@@ -18,11 +18,11 @@ async def async_get_config_entry_diagnostics(
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry.
 
-    The API key is redacted; the stats payload contains no secrets.
+    The whole payload is redacted for API-key fields, including anything
+    nested in the stats data.
     """
     coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
     stats = (coordinator.data or {}) if coordinator is not None else {}
-    return {
-        "config_entry": async_redact_data(dict(entry.data), TO_REDACT),
-        "stats": stats,
-    }
+    return async_redact_data(
+        {"config_entry": dict(entry.data), "stats": stats}, TO_REDACT
+    )

@@ -137,8 +137,10 @@ Assistant host comes from Home Assistant core:
   integrations). The key is masked in the UI; protect your config directory
   and backups.
 - `cache_efficiency` is passed through exactly as oMLX reports it.
-- Only `http://` is supported; put oMLX on localhost or behind your own
-  proxy.
+- HTTP is used by default. Tick **Use HTTPS** only when oMLX sits behind a
+  TLS-terminating proxy; oMLX itself serves plain HTTP. Prefer localhost or
+  a trusted LAN/VPN for the plain-HTTP mode, since the API key travels in
+  the `Authorization` header.
 - **Download diagnostics** on the device page includes the stats payload
   with the API key redacted.
 - The icon is the oMLX glyph from [jundot/omlx](https://github.com/jundot/omlx),

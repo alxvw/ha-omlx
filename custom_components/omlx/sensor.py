@@ -343,7 +343,7 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
         if signature == self._last_signature:
             return
         self._last_signature = signature
-        self.async_write_ha_state()
+        super()._handle_coordinator_update()
 
     @property
     def _scale_divisor(self) -> float:

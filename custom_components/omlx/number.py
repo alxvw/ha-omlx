@@ -60,7 +60,7 @@ class OMLXUpdateIntervalNumber(CoordinatorEntity, NumberEntity):
         if signature == self._last_signature:
             return
         self._last_signature = signature
-        self.async_write_ha_state()
+        super()._handle_coordinator_update()
 
     async def async_set_native_value(self, value: float) -> None:
         """Apply a new interval and persist it in the config entry."""

@@ -11,12 +11,21 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
 )
 
-from .const import CONF_API_KEY, CONF_HOST, CONF_PORT, DEFAULT_HOST, DEFAULT_PORT, DOMAIN
+from .const import (
+    CONF_API_KEY,
+    CONF_HOST,
+    CONF_PORT,
+    CONF_USE_HTTPS,
+    DEFAULT_HOST,
+    DEFAULT_PORT,
+    DOMAIN,
+)
 from .coordinator import async_fetch_stats
 
 _LOGGER = logging.getLogger(__name__)
@@ -30,6 +39,7 @@ DATA_SCHEMA = vol.Schema(
         vol.Optional(CONF_API_KEY, default=""): TextSelector(
             TextSelectorConfig(type=TextSelectorType.PASSWORD)
         ),
+        vol.Optional(CONF_USE_HTTPS, default=False): BooleanSelector(),
     }
 )
 
@@ -43,11 +53,11 @@ def normalize_host(value: str) -> str:
 
 
 async def _async_validate(
-    hass: HomeAssistant, host: str, port: int, api_key: str
+    hass: HomeAssistant, host: str, port: int, api_key: str, use_https: bool = False
 ) -> str | None:
     """Return a translation error key, or None when the server answers."""
     try:
-        await async_fetch_stats(hass, host, port, api_key)
+        await async_fetch_stats(hass, host, port, api_key, use_https=use_https)
     except aiohttp.ClientResponseError as err:
         return "invalid_auth" if err.status in (401, 403) else "cannot_connect"
     except (aiohttp.ClientError, TimeoutError, ValueError) as err:
@@ -75,19 +85,27 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             host = normalize_host(user_input[CONF_HOST])
             port = user_input[CONF_PORT]
-            api_key = user_input.get(CONF_API_KEY, "").strip()
+            api_key = str(user_input.get(CONF_API_KEY, "")).strip()
+            use_https = bool(user_input.get(CONF_USE_HTTPS, False))
 
             if not host:
                 errors["base"] = "invalid_host"
             else:
                 await self.async_set_unique_id(f"{host}:{port}")
                 self._abort_if_unique_id_configured()
-                if error := await _async_validate(self.hass, host, port, api_key):
+                if error := await _async_validate(
+                    self.hass, host, port, api_key, use_https
+                ):
                     errors["base"] = error
                 else:
                     return self.async_create_entry(
                         title=f"{host}:{port}",
-                        data={CONF_HOST: host, CONF_PORT: port, CONF_API_KEY: api_key},
+                        data={
+                            CONF_HOST: host,
+                            CONF_PORT: port,
+                            CONF_API_KEY: api_key,
+                            CONF_USE_HTTPS: use_https,
+                        },
                     )
 
         schema = (
@@ -109,6 +127,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_HOST: entry.data[CONF_HOST],
             CONF_PORT: entry.data[CONF_PORT],
             CONF_API_KEY: entry.data.get(CONF_API_KEY, ""),
+            CONF_USE_HTTPS: entry.data.get(CONF_USE_HTTPS, False),
         }
 
         # HA versions differ on the first call: older ones pass the entry
@@ -120,6 +139,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
             host = normalize_host(user_input[CONF_HOST])
             port = user_input[CONF_PORT]
             api_key = str(user_input.get(CONF_API_KEY, "")).strip()
+            use_https = bool(user_input.get(CONF_USE_HTTPS, False))
 
             if not host:
                 errors["base"] = "invalid_host"
@@ -129,14 +149,21 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
                 if existing is not None and existing.entry_id != entry.entry_id:
                     return self.async_abort(reason="already_configured")
-                if error := await _async_validate(self.hass, host, port, api_key):
+                if error := await _async_validate(
+                    self.hass, host, port, api_key, use_https
+                ):
                     errors["base"] = error
                 else:
                     return self.async_update_reload_and_abort(
                         entry,
                         unique_id=f"{host}:{port}",
                         title=f"{host}:{port}",
-                        data={CONF_HOST: host, CONF_PORT: port, CONF_API_KEY: api_key},
+                        data={
+                            CONF_HOST: host,
+                            CONF_PORT: port,
+                            CONF_API_KEY: api_key,
+                            CONF_USE_HTTPS: use_https,
+                        },
                         reason="reconfigure_successful",
                     )
 
@@ -166,6 +193,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_HOST: entry.data[CONF_HOST],
             CONF_PORT: entry.data[CONF_PORT],
             CONF_API_KEY: entry.data.get(CONF_API_KEY, ""),
+            CONF_USE_HTTPS: entry.data.get(CONF_USE_HTTPS, False),
         }
 
         if user_input is not None:
@@ -173,6 +201,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
             host = normalize_host(user_input[CONF_HOST])
             port = user_input[CONF_PORT]
             api_key = str(user_input.get(CONF_API_KEY, "")).strip()
+            use_https = bool(user_input.get(CONF_USE_HTTPS, False))
 
             if not host:
                 errors["base"] = "invalid_host"
@@ -182,14 +211,21 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
                 if existing is not None and existing.entry_id != entry.entry_id:
                     return self.async_abort(reason="already_configured")
-                if error := await _async_validate(self.hass, host, port, api_key):
+                if error := await _async_validate(
+                    self.hass, host, port, api_key, use_https
+                ):
                     errors["base"] = error
                 else:
                     return self.async_update_reload_and_abort(
                         entry,
                         unique_id=f"{host}:{port}",
                         title=f"{host}:{port}",
-                        data={CONF_HOST: host, CONF_PORT: port, CONF_API_KEY: api_key},
+                        data={
+                            CONF_HOST: host,
+                            CONF_PORT: port,
+                            CONF_API_KEY: api_key,
+                            CONF_USE_HTTPS: use_https,
+                        },
                     )
 
         return self.async_show_form(

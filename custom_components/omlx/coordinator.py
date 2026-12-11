@@ -22,6 +22,7 @@ from .const import (
     CONF_HOST,
     CONF_PORT,
     CONF_UPDATE_INTERVAL,
+    CONF_USE_HTTPS,
     DEFAULT_UPDATE_INTERVAL,
     DOMAIN,
     MAX_UPDATE_INTERVAL,
@@ -35,10 +36,11 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 
-def base_url(host: str, port: int) -> str:
+def base_url(host: str, port: int, use_https: bool = False) -> str:
     """Return the server base URL, bracketing IPv6 hosts."""
     netloc = f"[{host}]" if ":" in host and not host.startswith("[") else host
-    return f"http://{netloc}:{port}"
+    scheme = "https" if use_https else "http"
+    return f"{scheme}://{netloc}:{port}"
 
 
 async def async_fetch_stats(
@@ -47,9 +49,10 @@ async def async_fetch_stats(
     port: int,
     api_key: str = "",
     scope: str = "session",
+    use_https: bool = False,
 ) -> dict[str, Any]:
     """Fetch one stats payload from an oMLX server."""
-    url = f"{base_url(host, port)}{STATS_PATH}?scope={scope}"
+    url = f"{base_url(host, port, use_https)}{STATS_PATH}?scope={scope}"
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     session = async_get_clientsession(hass)
 
@@ -94,7 +97,7 @@ def human_bytes(value: Any) -> Any:
 
 
 def human_count(value: Any) -> Any:
-    """Abbreviate a large count with K or M."""
+    """Abbreviate a large count with K, M or G."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return value
     for unit, size in (("G", 1_000_000_000), ("M", 1_000_000), ("K", 1_000)):
@@ -119,6 +122,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.host: str = entry.data[CONF_HOST]
         self.port: int = entry.data[CONF_PORT]
         self.api_key: str = entry.data.get(CONF_API_KEY, "")
+        self.use_https: bool = bool(entry.data.get(CONF_USE_HTTPS, False))
         self._alltime_data: dict[str, Any] | None = None
         self._alltime_fetched_at = 0.0
         interval = normalize_interval(
@@ -132,7 +136,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             name=entry.title,
             manufacturer="oMLX",
             model="oMLX server",
-            configuration_url=f"{base_url(self.host, self.port)}/admin",
+            configuration_url=f"{base_url(self.host, self.port, self.use_https)}/admin",
         )
         super().__init__(
             hass,
@@ -182,7 +186,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         try:
             data = await async_fetch_stats(
-                self.hass, self.host, self.port, self.api_key
+                self.hass, self.host, self.port, self.api_key, use_https=self.use_https
             )
         except aiohttp.ClientResponseError as err:
             if err.status in (401, 403):
@@ -202,7 +206,12 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             try:
                 alltime = await async_fetch_stats(
-                    self.hass, self.host, self.port, self.api_key, scope="alltime"
+                    self.hass,
+                    self.host,
+                    self.port,
+                    self.api_key,
+                    scope="alltime",
+                    use_https=self.use_https,
                 )
             except aiohttp.ClientResponseError as err:
                 if err.status in (401, 403):
