@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
-
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory, UnitOfTime
@@ -71,7 +69,7 @@ class OMLXUpdateIntervalNumber(CoordinatorEntity, NumberEntity):
             self._entry,
             options={**self._entry.options, CONF_UPDATE_INTERVAL: seconds},
         )
-        self.coordinator.update_interval = timedelta(seconds=seconds)
+        self.coordinator.set_update_interval(seconds)
         self._attr_native_value = seconds
         self.async_write_ha_state()
         await self.coordinator.async_request_refresh()

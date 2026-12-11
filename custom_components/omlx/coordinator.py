@@ -122,6 +122,8 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         interval = normalize_interval(
             entry.options.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL)
         )
+        self._base_interval = interval
+        self._consecutive_failures = 0
 
         self.device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
@@ -137,6 +139,21 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=timedelta(seconds=interval),
             always_update=False,
         )
+
+    def set_update_interval(self, seconds: int) -> None:
+        """Set the base poll interval and clear any failure backoff."""
+        self._base_interval = seconds
+        self._consecutive_failures = 0
+        self.update_interval = timedelta(seconds=seconds)
+
+    def _record_failure(self) -> None:
+        """Back off the poll interval after a failed fetch (capped at max)."""
+        self._consecutive_failures += 1
+        backoff = min(
+            self._base_interval * 2**self._consecutive_failures,
+            MAX_UPDATE_INTERVAL,
+        )
+        self.update_interval = timedelta(seconds=backoff)
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch the latest stats.
@@ -156,8 +173,10 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise ConfigEntryAuthFailed(
                     "Authentication failed; check the oMLX API key"
                 ) from err
+            self._record_failure()
             raise UpdateFailed(f"Error fetching oMLX stats: {err}") from err
         except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            self._record_failure()
             raise UpdateFailed(f"Error fetching oMLX stats: {err}") from err
 
         now = time.monotonic()
@@ -175,6 +194,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         "Authentication failed; check the oMLX API key"
                     ) from err
                 if self._alltime_data is None:
+                    self._record_failure()
                     raise UpdateFailed(
                         f"Error fetching oMLX stats: {err}"
                     ) from err
@@ -183,6 +203,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             except (aiohttp.ClientError, TimeoutError, ValueError) as err:
                 if self._alltime_data is None:
+                    self._record_failure()
                     raise UpdateFailed(
                         f"Error fetching oMLX stats: {err}"
                     ) from err
@@ -192,6 +213,10 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else:
                 self._alltime_data = alltime
             self._alltime_fetched_at = now
+
+        if self._consecutive_failures:
+            self._consecutive_failures = 0
+            self.update_interval = timedelta(seconds=self._base_interval)
 
         data["alltime"] = self._alltime_data
         return data
