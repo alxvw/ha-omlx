@@ -128,6 +128,12 @@ Assistant host comes from Home Assistant core:
   `.storage` write per change); nothing else in this integration writes to
   storage during normal polling.
 
+## License
+
+GNU General Public License v3.0 or later (GPL-3.0-or-later). See `LICENSE`.
+The oMLX icon in `custom_components/omlx/brand/` remains under its upstream
+Apache-2.0 terms (see Notes).
+
 ## Notes
 
 - The stats endpoint requires the **main** API key; sub keys return 401.
