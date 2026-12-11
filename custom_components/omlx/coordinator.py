@@ -330,6 +330,8 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if model_id not in seen:
                 seen.add(model_id)
                 options.append(model_id)
+        if self.chat_model and self.chat_model not in seen:
+            options.append(self.chat_model)
         return options
 
     async def async_chat_completion(

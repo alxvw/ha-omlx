@@ -1473,6 +1473,11 @@ class SelectEntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ent.options, ["auto", "loaded-1", "disc-1"])
         self.assertEqual(ent.current_option, "auto")
 
+    def test_options_include_configured_model(self) -> None:
+        ent, _ = self._make(chat_model="ghost-model")
+        self.assertEqual(ent.options, ["auto", "ghost-model"])
+        self.assertEqual(ent.current_option, "ghost-model")
+
     def test_current_option_configured(self) -> None:
         ent, _ = self._make(chat_model="m1")
         self.assertEqual(ent.current_option, "m1")
