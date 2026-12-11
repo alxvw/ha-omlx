@@ -161,7 +161,8 @@ Apache-2.0 terms (see Notes).
 
 ## Notes
 
-- The stats endpoint requires the **main** API key; sub keys return 401.
+- The stats endpoint requires the **main** API key; sub keys return 401 on
+  every admin endpoint (verified live, Dec 2026).
 - Home Assistant stores config-entry secrets in
   `.storage/core.config_entries` as plain text (standard for all
   integrations). The key is masked in the UI; protect your config directory
