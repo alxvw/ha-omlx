@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-from homeassistant.components.select import (
-    SelectEntity,
-    SelectEntityDescription,
-    SelectMode,
-)
+from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
@@ -18,11 +14,12 @@ from .coordinator import OMLXDataUpdateCoordinator
 
 AUTO_OPTION = "auto"
 
+# No mode field: current HA renders selects as dropdowns unconditionally
+# (SelectMode no longer exists in homeassistant.components.select).
 CHAT_MODEL = SelectEntityDescription(
     key=CONF_CHAT_MODEL,
     name="Chat model",
     icon="mdi:chat-outline",
-    mode=SelectMode.DROPDOWN,
 )
 
 
@@ -39,7 +36,6 @@ class OMLXChatModelSelect(CoordinatorEntity, SelectEntity):
 
     _attr_has_entity_name = True
     _attr_entity_category = EntityCategory.CONFIG
-    _attr_mode = SelectMode.DROPDOWN
 
     def __init__(
         self, coordinator: OMLXDataUpdateCoordinator, entry: ConfigEntry
