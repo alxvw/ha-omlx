@@ -22,6 +22,7 @@ from .const import (
     CONF_HOST,
     CONF_PORT,
     CONF_USE_HTTPS,
+    CONF_VERIFY_SSL,
     DEFAULT_HOST,
     DEFAULT_PORT,
     DOMAIN,
@@ -40,6 +41,7 @@ DATA_SCHEMA = vol.Schema(
             TextSelectorConfig(type=TextSelectorType.PASSWORD)
         ),
         vol.Optional(CONF_USE_HTTPS, default=False): BooleanSelector(),
+        vol.Optional(CONF_VERIFY_SSL, default=True): BooleanSelector(),
     }
 )
 
@@ -53,14 +55,21 @@ def normalize_host(value: str) -> str:
 
 
 async def _async_validate(
-    hass: HomeAssistant, host: str, port: int, api_key: str, use_https: bool = False
+    hass: HomeAssistant,
+    host: str,
+    port: int,
+    api_key: str,
+    use_https: bool = False,
+    verify_ssl: bool = True,
 ) -> str | None:
     """Return a translation error key, or None when the server answers."""
     try:
-        await async_fetch_stats(hass, host, port, api_key, use_https=use_https)
+        await async_fetch_stats(
+            hass, host, port, api_key, use_https=use_https, verify_ssl=verify_ssl
+        )
     except aiohttp.ClientResponseError as err:
         return "invalid_auth" if err.status in (401, 403) else "cannot_connect"
-    except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+    except (aiohttp.ClientError, TimeoutError, TypeError, ValueError) as err:
         _LOGGER.debug("Cannot connect to oMLX at %s:%s: %s", host, port, err)
         return "cannot_connect"
     return None
@@ -87,6 +96,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
             port = user_input[CONF_PORT]
             api_key = str(user_input.get(CONF_API_KEY, "")).strip()
             use_https = bool(user_input.get(CONF_USE_HTTPS, False))
+            verify_ssl = bool(user_input.get(CONF_VERIFY_SSL, True))
 
             if not host:
                 errors["base"] = "invalid_host"
@@ -94,7 +104,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(f"{host}:{port}")
                 self._abort_if_unique_id_configured()
                 if error := await _async_validate(
-                    self.hass, host, port, api_key, use_https
+                    self.hass, host, port, api_key, use_https, verify_ssl
                 ):
                     errors["base"] = error
                 else:
@@ -105,6 +115,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                             CONF_PORT: port,
                             CONF_API_KEY: api_key,
                             CONF_USE_HTTPS: use_https,
+                            CONF_VERIFY_SSL: verify_ssl,
                         },
                     )
 
@@ -128,6 +139,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_PORT: entry.data[CONF_PORT],
             CONF_API_KEY: entry.data.get(CONF_API_KEY, ""),
             CONF_USE_HTTPS: entry.data.get(CONF_USE_HTTPS, False),
+            CONF_VERIFY_SSL: entry.data.get(CONF_VERIFY_SSL, True),
         }
 
         # HA versions differ on the first call: older ones pass the entry
@@ -140,6 +152,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
             port = user_input[CONF_PORT]
             api_key = str(user_input.get(CONF_API_KEY, "")).strip()
             use_https = bool(user_input.get(CONF_USE_HTTPS, False))
+            verify_ssl = bool(user_input.get(CONF_VERIFY_SSL, True))
 
             if not host:
                 errors["base"] = "invalid_host"
@@ -150,7 +163,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                 if existing is not None and existing.entry_id != entry.entry_id:
                     return self.async_abort(reason="already_configured")
                 if error := await _async_validate(
-                    self.hass, host, port, api_key, use_https
+                    self.hass, host, port, api_key, use_https, verify_ssl
                 ):
                     errors["base"] = error
                 else:
@@ -163,6 +176,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                             CONF_PORT: port,
                             CONF_API_KEY: api_key,
                             CONF_USE_HTTPS: use_https,
+                            CONF_VERIFY_SSL: verify_ssl,
                         },
                         reason="reconfigure_successful",
                     )
@@ -194,6 +208,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_PORT: entry.data[CONF_PORT],
             CONF_API_KEY: entry.data.get(CONF_API_KEY, ""),
             CONF_USE_HTTPS: entry.data.get(CONF_USE_HTTPS, False),
+            CONF_VERIFY_SSL: entry.data.get(CONF_VERIFY_SSL, True),
         }
 
         if user_input is not None:
@@ -202,6 +217,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
             port = user_input[CONF_PORT]
             api_key = str(user_input.get(CONF_API_KEY, "")).strip()
             use_https = bool(user_input.get(CONF_USE_HTTPS, False))
+            verify_ssl = bool(user_input.get(CONF_VERIFY_SSL, True))
 
             if not host:
                 errors["base"] = "invalid_host"
@@ -212,7 +228,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                 if existing is not None and existing.entry_id != entry.entry_id:
                     return self.async_abort(reason="already_configured")
                 if error := await _async_validate(
-                    self.hass, host, port, api_key, use_https
+                    self.hass, host, port, api_key, use_https, verify_ssl
                 ):
                     errors["base"] = error
                 else:
@@ -225,6 +241,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                             CONF_PORT: port,
                             CONF_API_KEY: api_key,
                             CONF_USE_HTTPS: use_https,
+                            CONF_VERIFY_SSL: verify_ssl,
                         },
                     )
 

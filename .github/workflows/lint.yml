@@ -1,0 +1,26 @@
+name: Lint
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ruff
+        run: pip install "ruff==0.17.7"
+      - name: Lint
+        run: ruff check custom_components
+      - name: Compile
+        run: python -m compileall -q custom_components
+      - name: Validate JSON
+        run: |
+          for f in $(find . -name '*.json' -not -path './.git/*'); do
+            python -m json.tool "$f" > /dev/null
+          done

@@ -31,8 +31,7 @@ Last tested on **oMLX 0.8.6rc1**.
    https://github.com/alxvw/ha-omlx
    ```
 
-   Then install "oMLX (Unofficial)" and restart Home Assistant. (The
-   repository is public, so no GitHub token is needed.)
+   Then install "oMLX (Unofficial)" and restart Home Assistant.
    - Or copy `custom_components/omlx` into `config/custom_components/`
      manually.
 2. **Settings → Devices & services → Add integration → oMLX**.
@@ -138,9 +137,10 @@ Assistant host comes from Home Assistant core:
   and backups.
 - `cache_efficiency` is passed through exactly as oMLX reports it.
 - HTTP is used by default. Tick **Use HTTPS** only when oMLX sits behind a
-  TLS-terminating proxy; oMLX itself serves plain HTTP. Prefer localhost or
-  a trusted LAN/VPN for the plain-HTTP mode, since the API key travels in
-  the `Authorization` header.
+  TLS-terminating proxy (untick **Verify SSL certificate** only for
+  self-signed certificates on equipment you control); oMLX itself serves
+  plain HTTP. Prefer localhost or a trusted LAN/VPN for the plain-HTTP
+  mode, since the API key travels in the `Authorization` header.
 - **Download diagnostics** on the device page includes the stats payload
   with the API key redacted.
 - The icon is the oMLX glyph from [jundot/omlx](https://github.com/jundot/omlx),

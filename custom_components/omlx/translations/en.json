@@ -8,7 +8,8 @@
           "host": "Host",
           "port": "Port",
           "api_key": "API key (main key, optional if auth is disabled)",
-          "use_https": "Use HTTPS"
+          "use_https": "Use HTTPS",
+          "verify_ssl": "Verify SSL certificate"
         }
       },
       "reconfigure": {
@@ -18,7 +19,8 @@
           "host": "Host",
           "port": "Port",
           "api_key": "API key (main key, optional if auth is disabled)",
-          "use_https": "Use HTTPS"
+          "use_https": "Use HTTPS",
+          "verify_ssl": "Verify SSL certificate"
         }
       },
       "reauth_confirm": {
@@ -28,7 +30,8 @@
           "host": "Host",
           "port": "Port",
           "api_key": "API key (main key, optional if auth is disabled)",
-          "use_https": "Use HTTPS"
+          "use_https": "Use HTTPS",
+          "verify_ssl": "Verify SSL certificate"
         }
       }
     },

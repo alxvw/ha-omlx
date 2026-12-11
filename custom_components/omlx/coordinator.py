@@ -23,6 +23,7 @@ from .const import (
     CONF_PORT,
     CONF_UPDATE_INTERVAL,
     CONF_USE_HTTPS,
+    CONF_VERIFY_SSL,
     DEFAULT_UPDATE_INTERVAL,
     DOMAIN,
     MAX_UPDATE_INTERVAL,
@@ -50,20 +51,25 @@ async def async_fetch_stats(
     api_key: str = "",
     scope: str = "session",
     use_https: bool = False,
+    verify_ssl: bool = True,
 ) -> dict[str, Any]:
     """Fetch one stats payload from an oMLX server."""
     url = f"{base_url(host, port, use_https)}{STATS_PATH}?scope={scope}"
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     session = async_get_clientsession(hass)
+    ssl_kwargs = {"ssl": False} if use_https and not verify_ssl else {}
 
     async with session.get(
-        url, headers=headers, timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)
+        url,
+        headers=headers,
+        timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
+        **ssl_kwargs,
     ) as response:
         response.raise_for_status()
         data = await response.json(content_type=None)
 
     if not isinstance(data, dict):
-        raise ValueError("Unexpected stats response")
+        raise TypeError("Unexpected stats response")
     return data
 
 
@@ -123,6 +129,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.port: int = entry.data[CONF_PORT]
         self.api_key: str = entry.data.get(CONF_API_KEY, "")
         self.use_https: bool = bool(entry.data.get(CONF_USE_HTTPS, False))
+        self.verify_ssl: bool = bool(entry.data.get(CONF_VERIFY_SSL, True))
         self._alltime_data: dict[str, Any] | None = None
         self._alltime_fetched_at = 0.0
         interval = normalize_interval(
@@ -186,7 +193,12 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         try:
             data = await async_fetch_stats(
-                self.hass, self.host, self.port, self.api_key, use_https=self.use_https
+                self.hass,
+                self.host,
+                self.port,
+                self.api_key,
+                use_https=self.use_https,
+                verify_ssl=self.verify_ssl,
             )
         except aiohttp.ClientResponseError as err:
             if err.status in (401, 403):
@@ -195,7 +207,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ) from err
             self._record_failure()
             raise UpdateFailed(f"Error fetching oMLX stats: {err}") from err
-        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+        except (aiohttp.ClientError, TimeoutError, TypeError, ValueError) as err:
             self._record_failure()
             raise UpdateFailed(f"Error fetching oMLX stats: {err}") from err
 
@@ -212,6 +224,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.api_key,
                     scope="alltime",
                     use_https=self.use_https,
+                    verify_ssl=self.verify_ssl,
                 )
             except aiohttp.ClientResponseError as err:
                 if err.status in (401, 403):
@@ -226,7 +239,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.debug(
                     "All-time stats refresh failed, keeping previous data: %s", err
                 )
-            except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            except (aiohttp.ClientError, TimeoutError, TypeError, ValueError) as err:
                 if self._alltime_data is None:
                     self._record_failure()
                     raise UpdateFailed(
