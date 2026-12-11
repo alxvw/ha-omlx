@@ -4,8 +4,9 @@
   "codeowners": ["@alxvw"],
   "config_flow": true,
   "documentation": "https://github.com/alxvw/ha-omlx",
-  "integration_type": "service",
+  "categories": ["computers_network.monitoring", "ai_voice.ai_models"],
+  "integration_type": "hub",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/alxvw/ha-omlx/issues",
-  "version": "1.0.14"
+  "version": "1.0.15"
 }
