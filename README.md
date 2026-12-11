@@ -68,7 +68,9 @@ One device per configured server, with 36 sensors:
 - **All-time** copies (prefixed "All-time") of the traffic and performance
   counters, fetched with `?scope=alltime`. Session stats are fetched on every
   poll; all-time stats refresh at most every 5 minutes to keep request load
-  low on low-power hardware.
+  low on low-power hardware. The eight sensors that exist in both scopes
+  carry a "Session" prefix; their counterparts carry the "All-time" prefix
+  instead.
 
 Device-info sensors (chip, GPU cores, total memory) are fetched once;
 the discovered-models count refreshes every 5 minutes alongside the

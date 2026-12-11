@@ -37,7 +37,7 @@ class OMLXSensorEntityDescription(SensorEntityDescription):
 SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
     OMLXSensorEntityDescription(
         key="total_tokens_served",
-        name="Total tokens served",
+        name="Session total tokens served",
         icon="mdi:counter",
         native_unit_of_measurement="M tokens",
         suggested_display_precision=2,
@@ -46,14 +46,14 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
     ),
     OMLXSensorEntityDescription(
         key="total_requests",
-        name="Total requests",
+        name="Session total requests",
         icon="mdi:counter",
         state_class=SensorStateClass.TOTAL_INCREASING,
         path="total_requests",
     ),
     OMLXSensorEntityDescription(
         key="total_prompt_tokens",
-        name="Total prompt tokens",
+        name="Session total prompt tokens",
         icon="mdi:text",
         native_unit_of_measurement="M tokens",
         suggested_display_precision=2,
@@ -62,7 +62,7 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
     ),
     OMLXSensorEntityDescription(
         key="total_completion_tokens",
-        name="Total completion tokens",
+        name="Session total completion tokens",
         icon="mdi:text",
         native_unit_of_measurement="M tokens",
         suggested_display_precision=2,
@@ -71,7 +71,7 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
     ),
     OMLXSensorEntityDescription(
         key="total_cached_tokens",
-        name="Total cached tokens",
+        name="Session total cached tokens",
         icon="mdi:content-save",
         native_unit_of_measurement="M tokens",
         suggested_display_precision=2,
@@ -80,7 +80,7 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
     ),
     OMLXSensorEntityDescription(
         key="cache_efficiency",
-        name="Cache efficiency",
+        name="Session cache efficiency",
         native_unit_of_measurement=PERCENTAGE,
         icon="mdi:percent",
         state_class=SensorStateClass.MEASUREMENT,
@@ -89,7 +89,7 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
     ),
     OMLXSensorEntityDescription(
         key="avg_prefill_tps",
-        name="Average prefill speed",
+        name="Session average prefill speed",
         native_unit_of_measurement="tok/s",
         icon="mdi:speedometer",
         state_class=SensorStateClass.MEASUREMENT,
@@ -98,7 +98,7 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
     ),
     OMLXSensorEntityDescription(
         key="avg_generation_tps",
-        name="Average generation speed",
+        name="Session average generation speed",
         native_unit_of_measurement="tok/s",
         icon="mdi:speedometer",
         state_class=SensorStateClass.MEASUREMENT,
@@ -317,7 +317,7 @@ ALLTIME_SENSORS: tuple[OMLXSensorEntityDescription, ...] = tuple(
     replace(
         description,
         key=f"alltime_{description.key}",
-        name=f"All-time {description.name}",
+        name=f"All-time {description.name.removeprefix('Session ')}",
         path=f"alltime.{description.path}",
     )
     for description in SENSORS
