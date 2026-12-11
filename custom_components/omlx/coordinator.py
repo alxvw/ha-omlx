@@ -283,6 +283,11 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except (aiohttp.ClientError, TimeoutError) as err:
             raise HomeAssistantError("Could not reach the oMLX server") from err
 
+        # Actions change throttled data (cleared counters, rescanned
+        # models); force those endpoints to refetch on the next refresh.
+        self._alltime_fetched_at = float("-inf")
+        self._models_fetched_at = float("-inf")
+
     def _record_failure(self) -> None:
         """Back off the poll interval after a failed fetch.
 

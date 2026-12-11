@@ -991,6 +991,8 @@ class AsyncPostTests(unittest.IsolatedAsyncioTestCase):
         coord.api_key = "k"
         coord.use_https = use_https
         coord.verify_ssl = verify_ssl
+        coord._alltime_fetched_at = time.monotonic()
+        coord._models_fetched_at = time.monotonic()
         return coord
 
     async def test_post_success_ssl_kwarg(self) -> None:
@@ -1000,6 +1002,9 @@ class AsyncPostTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(url.startswith("https://h:8443/"))
         self.assertIs(kwargs["ssl"], False)
         self.assertEqual(kwargs["timeout"].total, 30)
+        # Successful action invalidates throttled endpoints for next refresh.
+        self.assertEqual(coord._alltime_fetched_at, float("-inf"))
+        self.assertEqual(coord._models_fetched_at, float("-inf"))
 
     async def test_post_auth_error(self) -> None:
         coord = self._make_coord(use_https=False)
@@ -1008,6 +1013,9 @@ class AsyncPostTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(error) as ctx:
             await coord.async_post("/admin/api/reload")
         self.assertIn("Authentication failed", str(ctx.exception))
+        # Failed action must not invalidate the throttles.
+        self.assertNotEqual(coord._alltime_fetched_at, float("-inf"))
+        self.assertNotEqual(coord._models_fetched_at, float("-inf"))
 
     async def test_post_connection_error(self) -> None:
         coord = self._make_coord(use_https=False)
