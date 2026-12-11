@@ -371,14 +371,11 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
 
 
 class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
-    async def test_redacts_and_includes_coordinator_health(self) -> None:
+    async def test_redacts_secrets(self) -> None:
         from custom_components.omlx import diagnostics as diag_module
 
         coord = types.SimpleNamespace(
-            data={"device_info": {"owner_hash": "abc"}, "models_total": 10},
-            last_update_success=False,
-            _consecutive_failures=3,
-            update_interval=timedelta(seconds=60),
+            data={"device_info": {"owner_hash": "abc"}, "models_total": 10}
         )
         hass = types.SimpleNamespace(data={"omlx": {"e1": coord}})
         entry = types.SimpleNamespace(
@@ -396,14 +393,7 @@ class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             out["stats"]["device_info"]["owner_hash"], "**REDACTED**"
         )
-        self.assertEqual(
-            out["coordinator"],
-            {
-                "last_update_success": False,
-                "consecutive_failures": 3,
-                "poll_interval_seconds": 60.0,
-            },
-        )
+        self.assertEqual(set(out), {"config_entry", "stats"})
 
     async def test_missing_coordinator(self) -> None:
         from custom_components.omlx import diagnostics as diag_module
@@ -412,7 +402,6 @@ class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         entry = types.SimpleNamespace(entry_id="e1", data={"host": "h"})
         out = await diag_module.async_get_config_entry_diagnostics(hass, entry)
         self.assertEqual(out["stats"], {})
-        self.assertEqual(out["coordinator"], {})
 
 
 if __name__ == "__main__":
