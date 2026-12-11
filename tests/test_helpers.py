@@ -46,7 +46,38 @@ def _install_stubs() -> None:
     aiohttp.ClientConnectionError = ClientConnectionError
 
     config_entries = _stub_module("homeassistant.config_entries")
-    config_entries.ConfigEntry = object
+
+    class ConfigEntry:
+        pass
+
+    class ConfigFlow:
+        def __init_subclass__(cls, **kwargs: object) -> None:
+            pass
+
+        def async_show_form(self, **kwargs: object) -> dict:
+            return {"type": "form", **kwargs}
+
+        def async_abort(self, **kwargs: object) -> dict:
+            return {"type": "abort", **kwargs}
+
+        def async_create_entry(self, **kwargs: object) -> dict:
+            return {"type": "create_entry", **kwargs}
+
+        def async_update_reload_and_abort(self, entry, **kwargs: object) -> dict:
+            return {"type": "update_abort", "entry": entry.entry_id, **kwargs}
+
+        async def async_set_unique_id(self, unique_id: str) -> None:
+            self._unique_id = unique_id
+
+        def _abort_if_unique_id_configured(self) -> None:
+            pass
+
+        def add_suggested_values_to_schema(self, schema, suggested):
+            return {"schema": schema, "suggested": suggested}
+
+    config_entries.ConfigEntry = ConfigEntry
+    config_entries.ConfigFlow = ConfigFlow
+    config_entries.ConfigFlowResult = dict
 
     core = _stub_module("homeassistant.core")
     core.HomeAssistant = object
@@ -105,6 +136,36 @@ def _install_stubs() -> None:
 
     update_coordinator.DataUpdateCoordinator = DataUpdateCoordinator
     update_coordinator.UpdateFailed = UpdateFailed
+
+    voluptuous = _stub_module("voluptuous")
+    voluptuous.Schema = lambda schema=None, *args, **kwargs: schema
+    voluptuous.Required = lambda key, default=None: key
+    voluptuous.Optional = lambda key, default=None: key
+    voluptuous.All = lambda *args, **kwargs: args
+    voluptuous.Coerce = lambda converter: converter
+    voluptuous.Range = lambda **kwargs: (lambda value: value)
+    voluptuous.Length = lambda **kwargs: (lambda value: value)
+
+    selector = _stub_module("homeassistant.helpers.selector")
+
+    class TextSelector:
+        def __init__(self, config=None) -> None:
+            self.config = config
+
+    class TextSelectorConfig:
+        def __init__(self, type=None) -> None:
+            self.type = type
+
+    class TextSelectorType:
+        PASSWORD = "password"
+
+    class BooleanSelector:
+        pass
+
+    selector.TextSelector = TextSelector
+    selector.TextSelectorConfig = TextSelectorConfig
+    selector.TextSelectorType = TextSelectorType
+    selector.BooleanSelector = BooleanSelector
 
     # Load custom_components.omlx.coordinator without executing the
     # integration package __init__ (which needs a full HA runtime).
@@ -402,6 +463,129 @@ class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         entry = types.SimpleNamespace(entry_id="e1", data={"host": "h"})
         out = await diag_module.async_get_config_entry_diagnostics(hass, entry)
         self.assertEqual(out["stats"], {})
+
+
+class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
+    """Behavioral tests for the user/reconfigure/reauth flow steps."""
+
+    def setUp(self) -> None:
+        from custom_components.omlx import config_flow as cf_module
+
+        self.cf = cf_module
+        self.calls: list[tuple] = []
+        self.fetch_error: Exception | None = None
+
+        async def fake_fetch(
+            hass, host, port, api_key="", scope="session",
+            use_https=False, verify_ssl=True,
+        ):
+            self.calls.append((host, port, api_key, use_https, verify_ssl))
+            if self.fetch_error is not None:
+                raise self.fetch_error
+            return {}
+
+        self._orig_fetch = cf_module.async_fetch_stats
+        cf_module.async_fetch_stats = fake_fetch
+        self.addCleanup(
+            setattr, cf_module, "async_fetch_stats", self._orig_fetch
+        )
+
+        entry = types.SimpleNamespace(
+            entry_id="e1",
+            data={"host": "192.168.1.70", "port": 8000, "api_key": "k1"},
+        )
+        manager = types.SimpleNamespace(
+            async_get_entry=lambda eid: entry if eid == "e1" else None,
+            async_entry_for_domain_unique_id=lambda domain, uid: None,
+        )
+        self.hass = types.SimpleNamespace(config_entries=manager)
+        self.entry_data = dict(entry.data)
+
+    def _make_flow(self, entry_id: str = "e1"):
+        flow = self.cf.OMLXConfigFlow()
+        flow.hass = self.hass
+        flow.context = {"entry_id": entry_id}
+        return flow
+
+    async def test_user_step_https_and_pasted_port(self) -> None:
+        flow = self._make_flow()
+        result = await flow.async_step_user(
+            {
+                "host": "proxy.local:8443",
+                "port": 8000,
+                "api_key": "k",
+                "use_https": True,
+                "verify_ssl": False,
+            }
+        )
+        self.assertEqual(result["type"], "create_entry")
+        self.assertEqual(
+            result["data"],
+            {
+                "host": "proxy.local",
+                "port": 8443,
+                "api_key": "k",
+                "use_https": True,
+                "verify_ssl": False,
+            },
+        )
+        self.assertEqual(self.calls, [("proxy.local", 8443, "k", True, False)])
+
+    async def test_user_step_defaults(self) -> None:
+        flow = self._make_flow()
+        result = await flow.async_step_user(
+            {"host": "h", "port": 8000, "api_key": ""}
+        )
+        self.assertFalse(result["data"]["use_https"])
+        self.assertTrue(result["data"]["verify_ssl"])
+
+    async def test_user_step_invalid_host_no_fetch(self) -> None:
+        flow = self._make_flow()
+        result = await flow.async_step_user(
+            {"host": "  ", "port": 8000, "api_key": "k"}
+        )
+        self.assertEqual(result["type"], "form")
+        self.assertEqual(result["errors"], {"base": "invalid_host"})
+        self.assertEqual(self.calls, [])
+
+    async def test_user_step_auth_error(self) -> None:
+        self.fetch_error = sys.modules["aiohttp"].ClientResponseError(status=401)
+        flow = self._make_flow()
+        result = await flow.async_step_user(
+            {"host": "h", "port": 8000, "api_key": "bad"}
+        )
+        self.assertEqual(result["errors"], {"base": "invalid_auth"})
+
+    async def test_reconfigure_old_ha_first_call_shows_form(self) -> None:
+        flow = self._make_flow()
+        result = await flow.async_step_reconfigure(dict(self.entry_data))
+        self.assertEqual(result["type"], "form")
+        self.assertEqual(result["step_id"], "reconfigure")
+        self.assertEqual(self.calls, [])
+        result = await flow.async_step_reconfigure(
+            {"host": "10.0.0.9", "port": 8000, "api_key": "k9"}
+        )
+        self.assertEqual(result["type"], "update_abort")
+        self.assertEqual(result["reason"], "reconfigure_successful")
+        self.assertEqual(result["data"]["host"], "10.0.0.9")
+
+    async def test_reconfigure_new_ha_first_call_none(self) -> None:
+        flow = self._make_flow()
+        result = await flow.async_step_reconfigure(None)
+        self.assertEqual(result["type"], "form")
+        self.assertEqual(self.calls, [])
+
+    async def test_reauth_submit(self) -> None:
+        flow = self._make_flow()
+        result = await flow.async_step_reauth(dict(self.entry_data))
+        self.assertEqual(result["type"], "form")
+        self.assertEqual(result["step_id"], "reauth_confirm")
+        result = await flow.async_step_reauth_confirm(
+            {"host": "192.168.1.70", "port": 8000, "api_key": "new"}
+        )
+        self.assertEqual(result["type"], "update_abort")
+        self.assertEqual(result["data"]["api_key"], "new")
+        self.assertTrue(result["data"]["verify_ssl"])
 
 
 if __name__ == "__main__":
