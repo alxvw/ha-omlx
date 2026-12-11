@@ -29,12 +29,6 @@ BUTTONS: tuple[OMLXButtonEntityDescription, ...] = (
         path="/admin/api/reload",
     ),
     OMLXButtonEntityDescription(
-        key="restart_server",
-        name="Restart server",
-        icon="mdi:restart",
-        path="/admin/api/server/restart",
-    ),
-    OMLXButtonEntityDescription(
         key="clear_session_stats",
         name="Clear session stats",
         icon="mdi:eraser",

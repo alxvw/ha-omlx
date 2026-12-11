@@ -21,7 +21,7 @@ Last tested on **oMLX 0.8.6rc1**.
 - Human-readable values that still graph (see below).
 - Reconfigure and re-authentication flows built in.
 - Diagnostics download with the API key redacted.
-- Action buttons: reload models, restart server, clear stats/caches.
+- Action buttons: reload models, clear stats/caches.
 - Efficient polling: all-time stats throttled, unchanged sensors not rewritten,
   and exponential backoff while the server is unreachable.
 
@@ -80,9 +80,6 @@ poll.
 ## Buttons
 
 - **Reload models**: rescan the model directories.
-- **Restart server**: restart oMLX (only works when it runs under a
-  supervisor such as the macOS app or brew services). Sensors go
-  unavailable during the restart and recover afterwards.
 - **Clear session stats** / **Clear all-time stats**: reset the respective
   counters.
 - **Clear SSD cache** / **Clear hot cache**: empty the respective KV cache.
