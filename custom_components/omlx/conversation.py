@@ -42,14 +42,10 @@ def _format_tool(tool, custom_serializer) -> dict[str, Any]:
         for key, value in schema.items()
         if key not in _UNSUPPORTED_SCHEMA_KEYS
     }
-    return {
-        "type": "function",
-        "function": {
-            "name": tool.name,
-            "description": tool.description,
-            "parameters": schema,
-        },
-    }
+    function: dict[str, Any] = {"name": tool.name, "parameters": schema}
+    if tool.description:
+        function["description"] = tool.description
+    return {"type": "function", "function": function}
 
 
 def _messages_from_chat_log(chat_log: ChatLog) -> list[dict[str, Any]]:

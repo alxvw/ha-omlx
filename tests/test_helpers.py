@@ -1285,6 +1285,15 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(called[0].tool_args, {"entity_id": "light.kitchen"})
         self.assertEqual(called[0].id, "call-1")
 
+    def test_format_tool_omits_missing_description(self) -> None:
+        tool = types.SimpleNamespace(
+            name="light.turn_on", description=None, parameters=object()
+        )
+        formatted = self.conv._format_tool(tool, None)
+        self.assertEqual(formatted["function"]["name"], "light.turn_on")
+        self.assertNotIn("description", formatted["function"])
+        self.assertNotIn("oneOf", formatted["function"]["parameters"])
+
     def test_control_feature_enabled(self) -> None:
         feature = sys.modules[
             "homeassistant.components.conversation"
