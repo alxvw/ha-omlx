@@ -142,7 +142,7 @@ def human_bytes(value: Any) -> Any:
         return value
     size = float(value)
     if not math.isfinite(size):
-        return value
+        return None
     sign = "-" if size < 0 else ""
     size = abs(size)
     unit = "B"
@@ -159,6 +159,8 @@ def human_count(value: Any) -> Any:
     """Abbreviate a large count with K, M or G."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return value
+    if not math.isfinite(value):
+        return None
     for unit, size in (("G", 1_000_000_000), ("M", 1_000_000), ("K", 1_000)):
         if abs(value) >= size:
             return f"{value / size:.2f} {unit}"

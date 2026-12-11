@@ -344,6 +344,8 @@ class HumanBytesTests(unittest.TestCase):
         self.assertIsNone(human_bytes(None))
         self.assertEqual(human_bytes("ok"), "ok")
         self.assertEqual(human_bytes(True), True)
+        self.assertIsNone(human_bytes(float("inf")))
+        self.assertIsNone(human_bytes(float("nan")))
 
 
 class HumanCountTests(unittest.TestCase):
@@ -360,6 +362,9 @@ class HumanCountTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(human_count(value), expected)
         self.assertIsNone(human_count(None))
+        self.assertIsNone(human_count(float("inf")))
+        self.assertIsNone(human_count(float("-inf")))
+        self.assertIsNone(human_count(float("nan")))
 
 
 class BaseUrlTests(unittest.TestCase):
@@ -725,6 +730,17 @@ class SensorEntityTests(unittest.TestCase):
         self.assertEqual(
             ent.extra_state_attributes, {"human_readable": "16.00 GiB"}
         )
+
+    def test_non_finite_becomes_unknown(self) -> None:
+        ent, _, _ = self._make(
+            "total_requests", {"total_requests": float("inf")}
+        )
+        self.assertIsNone(ent.native_value)
+        ent, _, _ = self._make(
+            "total_tokens_served", {"total_tokens_served": float("nan")}
+        )
+        self.assertIsNone(ent.native_value)
+        self.assertIsNone(ent.extra_state_attributes)
 
     def test_dedup_skips_unchanged_writes(self) -> None:
         ent, coord, writes = self._make("total_requests", {"total_requests": 5})

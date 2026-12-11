@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -388,6 +389,9 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
         value = value_at(self.coordinator.data or {}, self.entity_description.path)
         if self.entity_description.list_count:
             return len(value) if isinstance(value, list) else None
+        # HA rejects non-finite numeric states; treat them as unknown.
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             divisor = self._scale_divisor
             if divisor != 1:
@@ -405,7 +409,7 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
             return {"human_readable": readable} if readable is not None else None
         if self._scale_divisor != 1:
             raw = value_at(self.coordinator.data or {}, self.entity_description.path)
-            if raw is None:
+            if raw is None or (isinstance(raw, float) and not math.isfinite(raw)):
                 return None
             return {"human_readable": human_count(raw), "raw_value": raw}
         return None
