@@ -113,7 +113,8 @@ discovered model if none is loaded); set a specific model in the
 the text entity value takes precedence once used).
 Tool calling uses Home Assistant's LLM API — expose
 entities in **Settings → Voice assistants → Expose entities** to let the
-agent control them. Requires Home Assistant 2025.9 or newer.
+agent control them. Attachments are not sent to the model. Requires
+Home Assistant 2025.9 or newer.
 
 ## Readable values with graphs
 

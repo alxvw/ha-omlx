@@ -768,6 +768,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         entry = types.SimpleNamespace(
             entry_id="e1",
             data={"host": "192.168.1.70", "port": 8000, "api_key": "k1"},
+            options={"chat_model": "old-opt", "update_interval": 30},
         )
         manager = types.SimpleNamespace(
             async_get_entry=lambda eid: entry if eid == "e1" else None,
@@ -838,12 +839,18 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["type"], "form")
         self.assertEqual(result["step_id"], "reconfigure")
         self.assertEqual(self.calls, [])
+        # Suggested chat model reflects the effective (options) value.
+        self.assertEqual(
+            result["data_schema"]["suggested"]["chat_model"], "old-opt"
+        )
         result = await flow.async_step_reconfigure(
             {"host": "10.0.0.9", "port": 8000, "api_key": "k9"}
         )
         self.assertEqual(result["type"], "update_abort")
         self.assertEqual(result["reason"], "reconfigure_successful")
         self.assertEqual(result["data"]["host"], "10.0.0.9")
+        # Reconfigure clears the text-entity override, keeps other options.
+        self.assertEqual(result["options"], {"update_interval": 30})
 
     async def test_reconfigure_new_ha_first_call_none(self) -> None:
         flow = self._make_flow()

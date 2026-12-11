@@ -169,7 +169,12 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
             entry.data.get(CONF_API_KEY, ""),
             bool(entry.data.get(CONF_USE_HTTPS, False)),
             bool(entry.data.get(CONF_VERIFY_SSL, True)),
-            str(entry.data.get(CONF_CHAT_MODEL, "") or ""),
+            str(
+                entry.options.get(
+                    CONF_CHAT_MODEL, entry.data.get(CONF_CHAT_MODEL, "")
+                )
+                or ""
+            ),
         )
 
         # HA versions differ on the first call: older ones pass the entry
@@ -207,6 +212,11 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                         data=_entry_data(
                             host, port, api_key, use_https, verify_ssl, chat_model
                         ),
+                        options={
+                            key: value
+                            for key, value in entry.options.items()
+                            if key != CONF_CHAT_MODEL
+                        },
                         reason="reconfigure_successful",
                     )
 
@@ -238,7 +248,12 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
             entry.data.get(CONF_API_KEY, ""),
             bool(entry.data.get(CONF_USE_HTTPS, False)),
             bool(entry.data.get(CONF_VERIFY_SSL, True)),
-            str(entry.data.get(CONF_CHAT_MODEL, "") or ""),
+            str(
+                entry.options.get(
+                    CONF_CHAT_MODEL, entry.data.get(CONF_CHAT_MODEL, "")
+                )
+                or ""
+            ),
         )
 
         if user_input is not None:
