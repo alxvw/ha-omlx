@@ -26,6 +26,8 @@ from .const import (
     DEFAULT_HOST,
     DEFAULT_PORT,
     DOMAIN,
+    MAX_TCP_PORT,
+    MIN_TCP_PORT,
 )
 from .coordinator import async_fetch_stats, parse_host_port
 
@@ -35,7 +37,7 @@ DATA_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_HOST, default=DEFAULT_HOST): vol.All(str, vol.Length(min=1)),
         vol.Required(CONF_PORT, default=DEFAULT_PORT): vol.All(
-            vol.Coerce(int), vol.Range(min=1, max=65535)
+            vol.Coerce(int), vol.Range(min=MIN_TCP_PORT, max=MAX_TCP_PORT)
         ),
         vol.Optional(CONF_API_KEY, default=""): TextSelector(
             TextSelectorConfig(type=TextSelectorType.PASSWORD)

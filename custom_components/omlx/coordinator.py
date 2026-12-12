@@ -37,7 +37,9 @@ from .const import (
     DEFAULT_UPDATE_INTERVAL,
     DEVICE_INFO_PATH,
     DOMAIN,
+    MAX_TCP_PORT,
     MAX_UPDATE_INTERVAL,
+    MIN_TCP_PORT,
     MIN_UPDATE_INTERVAL,
     MODELS_PATH,
     MODELS_REFRESH_INTERVAL,
@@ -79,11 +81,11 @@ def parse_host_port(value: str) -> tuple[str, int | None]:
 
 
 def _parse_port(port: str) -> int | None:
-    """Return port if it is a usable TCP port (1-65535), else None."""
-    if not port.isdigit() or len(port) > 5:
+    """Return port if it is a usable TCP port, else None."""
+    if not port.isdigit() or len(port) > len(str(MAX_TCP_PORT)):
         return None
     value = int(port)
-    return value if 1 <= value <= 65535 else None
+    return value if MIN_TCP_PORT <= value <= MAX_TCP_PORT else None
 
 
 def base_url(host: str, port: int, use_https: bool = False) -> str:
