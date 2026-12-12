@@ -1525,6 +1525,26 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertEqual(deltas, [{"content": "real"}])
 
+    async def test_stream_ignores_malformed_chunks(self) -> None:
+        self.lines = [
+            b'data: {"choices":"nope"}\n',
+            b'data: {"choices":["nope"]}\n',
+            b'data: {"choices":[{"delta":"nope"}]}\n',
+            b'data: {"choices":[{"delta":{"tool_calls":["nope", {"index":"x","id":"c1","function":{"name":"t","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n',
+            b'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n',
+            b"data: [DONE]\n",
+        ]
+        coord = self._make_coord()
+        deltas = [
+            delta
+            async for delta in coord.async_chat_stream("m1", [], [])
+        ]
+        tool_calls = [tc for d in deltas for tc in d.get("tool_calls") or []]
+        self.assertEqual(len(tool_calls), 1)
+        self.assertEqual(tool_calls[0].tool_name, "t")
+        contents = [d.get("content") for d in deltas if d.get("content")]
+        self.assertEqual(contents, ["ok"])
+
     async def test_stream_auth_error(self) -> None:
         coord = self._make_coord()
         self.mode = "401"

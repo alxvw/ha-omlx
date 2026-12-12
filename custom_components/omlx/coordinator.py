@@ -409,16 +409,24 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     except ValueError:
                         continue
                     choices = chunk.get("choices") if isinstance(chunk, dict) else None
-                    if not choices:
+                    if not isinstance(choices, list) or not choices:
                         continue
                     choice = choices[0]
+                    if not isinstance(choice, dict):
+                        continue
                     delta = choice.get("delta") or {}
+                    if not isinstance(delta, dict):
+                        continue
                     content_delta = delta.get("content")
                     if isinstance(content_delta, str) and content_delta:
                         yield {"content": content_delta}
                     for raw_call in delta.get("tool_calls") or []:
+                        if not isinstance(raw_call, dict):
+                            continue
+                        raw_index = raw_call.get("index", 0)
+                        index = raw_index if isinstance(raw_index, int) else 0
                         fragment = fragments.setdefault(
-                            raw_call.get("index", 0),
+                            index,
                             {"id": None, "name": "", "arguments": ""},
                         )
                         if raw_call.get("id"):
