@@ -75,6 +75,11 @@ README.md         user docs (keep accurate; no emojis)
 - `GET /admin/api/device-info` — `{chip_name, chip_variant, memory_gb,
   gpu_cores, owner_hash}` (strip `owner_hash`).
 - `GET /admin/api/models` — `{"models": [...]}`; only the count is used.
+- `GET /admin/api/usage?range=today` — `totals` dict used for today's
+  usage sensors (300 s throttle; null speeds on zero-traffic days).
+- `GET /admin/api/global-settings` — nested sections; only
+  `scheduler.max_concurrent_requests`, `sampling.max_context_window`,
+  and `idle_timeout.idle_timeout_seconds` are exposed (read-only).
 - `POST /admin/api/reload`, `/admin/api/stats/clear`,
   `/admin/api/stats/clear-alltime`, `/admin/api/ssd-cache/clear`,
   `/admin/api/hot-cache/clear` — button actions. **Never** add
