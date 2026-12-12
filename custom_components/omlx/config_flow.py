@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, NamedTuple
+from typing import Any
 
 import aiohttp
 import voluptuous as vol
@@ -29,7 +29,7 @@ from .const import (
     MAX_TCP_PORT,
     MIN_TCP_PORT,
 )
-from .coordinator import async_fetch_stats, parse_host_port
+from .coordinator import _Connection, async_fetch_stats, parse_host_port
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -47,17 +47,6 @@ DATA_SCHEMA = vol.Schema(
         vol.Optional(CONF_CHAT_MODEL, default=""): str,
     }
 )
-
-
-class _Connection(NamedTuple):
-    """Validated connection settings extracted from submitted form data."""
-
-    host: str
-    port: int
-    api_key: str
-    use_https: bool
-    verify_ssl: bool
-    chat_model: str
 
 
 def _connection_from_input(user_input: dict[str, Any]) -> _Connection:
@@ -110,14 +99,7 @@ def _suggested_data(entry: ConfigEntry) -> dict[str, Any]:
 async def _async_validate(hass: HomeAssistant, connection: _Connection) -> str | None:
     """Return a translation error key, or None when the server answers."""
     try:
-        await async_fetch_stats(
-            hass,
-            connection.host,
-            connection.port,
-            connection.api_key,
-            use_https=connection.use_https,
-            verify_ssl=connection.verify_ssl,
-        )
+        await async_fetch_stats(hass, connection)
     except aiohttp.ClientResponseError as err:
         return "invalid_auth" if err.status in (401, 403) else "cannot_connect"
     except (aiohttp.ClientError, TimeoutError, TypeError, ValueError) as err:

@@ -9,7 +9,7 @@ import math
 import time
 from collections.abc import AsyncGenerator
 from datetime import timedelta
-from typing import Any, NoReturn
+from typing import Any, NamedTuple, NoReturn
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -96,6 +96,17 @@ def base_url(host: str, port: int, use_https: bool = False) -> str:
     return f"{scheme}://{netloc}:{port}"
 
 
+class _Connection(NamedTuple):
+    """Server connection settings shared by all admin requests."""
+
+    host: str
+    port: int
+    api_key: str
+    use_https: bool
+    verify_ssl: bool
+    chat_model: str
+
+
 def _auth_headers(api_key: str) -> dict[str, str]:
     """Authorization header for the main API key (empty when auth is off)."""
     return {"Authorization": f"Bearer {api_key}"} if api_key else {}
@@ -108,18 +119,14 @@ def _ssl_kwargs(use_https: bool, verify_ssl: bool) -> dict[str, Any]:
 
 async def async_fetch_json(
     hass: HomeAssistant,
-    host: str,
-    port: int,
-    api_key: str,
+    connection: _Connection,
     path: str,
-    use_https: bool = False,
-    verify_ssl: bool = True,
 ) -> dict[str, Any]:
     """GET a JSON object from an oMLX admin endpoint."""
-    url = f"{base_url(host, port, use_https)}{path}"
-    headers = _auth_headers(api_key)
+    url = f"{base_url(connection.host, connection.port, connection.use_https)}{path}"
+    headers = _auth_headers(connection.api_key)
     session = async_get_clientsession(hass)
-    ssl_kwargs = _ssl_kwargs(use_https, verify_ssl)
+    ssl_kwargs = _ssl_kwargs(connection.use_https, connection.verify_ssl)
 
     async with session.get(
         url,
@@ -137,23 +144,11 @@ async def async_fetch_json(
 
 async def async_fetch_stats(
     hass: HomeAssistant,
-    host: str,
-    port: int,
-    api_key: str = "",
+    connection: _Connection,
     scope: str = "session",
-    use_https: bool = False,
-    verify_ssl: bool = True,
 ) -> dict[str, Any]:
     """Fetch one stats payload from an oMLX server."""
-    return await async_fetch_json(
-        hass,
-        host,
-        port,
-        api_key,
-        f"{STATS_PATH}?scope={scope}",
-        use_https=use_https,
-        verify_ssl=verify_ssl,
-    )
+    return await async_fetch_json(hass, connection, f"{STATS_PATH}?scope={scope}")
 
 
 def value_at(data: dict[str, Any], path: str) -> Any:
@@ -313,6 +308,14 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             or ""
         ).strip()
+        self._connection = _Connection(
+            self.host,
+            self.port,
+            self.api_key,
+            self.use_https,
+            self.verify_ssl,
+            self.chat_model,
+        )
         # -inf so the first poll is always due, even on a host that booted
         # moments ago (monotonic() can be < ALLTIME_REFRESH_INTERVAL then).
         self._alltime_data: dict[str, Any] | None = None
@@ -675,31 +678,13 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         settings_due = now - self._settings_fetched_at >= ALLTIME_REFRESH_INTERVAL
 
         fetches: list[tuple[str, Any]] = [
-            (
-                "session",
-                async_fetch_stats(
-                    self.hass,
-                    self.host,
-                    self.port,
-                    self.api_key,
-                    use_https=self.use_https,
-                    verify_ssl=self.verify_ssl,
-                ),
-            )
+            ("session", async_fetch_stats(self.hass, self._connection))
         ]
         if alltime_due:
             fetches.append(
                 (
                     "alltime",
-                    async_fetch_stats(
-                        self.hass,
-                        self.host,
-                        self.port,
-                        self.api_key,
-                        scope="alltime",
-                        use_https=self.use_https,
-                        verify_ssl=self.verify_ssl,
-                    ),
+                    async_fetch_stats(self.hass, self._connection, scope="alltime"),
                 )
             )
         for due, label, path in (
@@ -712,15 +697,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 fetches.append(
                     (
                         label,
-                        async_fetch_json(
-                            self.hass,
-                            self.host,
-                            self.port,
-                            self.api_key,
-                            path,
-                            use_https=self.use_https,
-                            verify_ssl=self.verify_ssl,
-                        ),
+                        async_fetch_json(self.hass, self._connection, path),
                     )
                 )
 

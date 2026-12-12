@@ -535,10 +535,7 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         if mode == "conn":
             raise aiohttp.ClientConnectionError("down")
 
-    async def _fake_stats(
-        self, hass, host, port, api_key="", scope="session",
-        use_https=False, verify_ssl=True,
-    ):
+    async def _fake_stats(self, hass, connection, scope="session"):
         self.calls.append(("stats", scope))
         self._maybe_raise(self.stats_modes[scope])
         payload = {
@@ -549,9 +546,7 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
             payload["runtime_cache"] = self.runtime_cache
         return payload
 
-    async def _fake_json(
-        self, hass, host, port, api_key, path, use_https=False, verify_ssl=True
-    ):
+    async def _fake_json(self, hass, connection, path):
         self.calls.append(("json", path))
         if path == "/admin/api/device-info":
             self._maybe_raise(self.json_modes["device"])
@@ -580,6 +575,7 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         coord.api_key = "k"
         coord.use_https = False
         coord.verify_ssl = True
+        coord._connection = coord_module._Connection("h", 8000, "k", False, True, "")
         coord._alltime_data = None
         coord._alltime_fetched_at = float("-inf")
         coord._device_info_data = None
@@ -833,11 +829,16 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.calls: list[tuple] = []
         self.fetch_error: Exception | None = None
 
-        async def fake_fetch(
-            hass, host, port, api_key="", scope="session",
-            use_https=False, verify_ssl=True,
-        ):
-            self.calls.append((host, port, api_key, use_https, verify_ssl))
+        async def fake_fetch(hass, connection, scope="session"):
+            self.calls.append(
+                (
+                    connection.host,
+                    connection.port,
+                    connection.api_key,
+                    connection.use_https,
+                    connection.verify_ssl,
+                )
+            )
             if self.fetch_error is not None:
                 raise self.fetch_error
             return {}
