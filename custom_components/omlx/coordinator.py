@@ -641,7 +641,6 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else:
                 models = models_result.get("models")
                 if isinstance(models, list):
-                    self._models_total = len(models)
                     self._model_ids = [
                         model["id"]
                         for model in models
@@ -649,6 +648,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         and isinstance(model.get("id"), str)
                         and model["id"]
                     ]
+                    self._models_total = len(self._model_ids)
             self._models_fetched_at = now
 
         active_models = data.get("active_models")

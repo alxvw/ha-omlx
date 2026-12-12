@@ -568,7 +568,7 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
             self._maybe_raise(self.json_modes["settings"])
             return {"scheduler": {"max_concurrent_requests": 4}}
         self._maybe_raise(self.json_modes["models"])
-        return {"models": [1, 2, 3]}
+        return {"models": [{"id": "m1"}, {"id": "m2"}, {"id": "m3"}, "junk"]}
 
     def _make_coordinator(self):
         coord = coord_module.OMLXDataUpdateCoordinator.__new__(
