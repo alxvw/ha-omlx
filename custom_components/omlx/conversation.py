@@ -11,6 +11,12 @@ try:
     import probatio
 except ImportError:  # HA versions before the probatio migration
     probatio = None  # type: ignore[assignment]
+    try:
+        from voluptuous_openapi import convert as _convert_schema
+    except ImportError:  # Neither converter available (broken env only)
+        _convert_schema = None  # type: ignore[assignment]
+else:
+    _convert_schema = None
 
 from homeassistant.components import conversation
 from homeassistant.components.conversation import (
@@ -48,9 +54,11 @@ def _tool_schema(parameters, custom_serializer) -> dict[str, Any]:
             custom_serializer=custom_serializer,
             openapi_version="3.1.0",
         )
-    from voluptuous_openapi import convert
-
-    return convert(parameters, custom_serializer=custom_serializer)
+    if _convert_schema is None:  # pragma: no cover - broken env only
+        raise ImportError(
+            "neither probatio nor voluptuous_openapi is available"
+        )
+    return _convert_schema(parameters, custom_serializer=custom_serializer)
 
 
 def _format_tool(tool, custom_serializer) -> dict[str, Any]:
