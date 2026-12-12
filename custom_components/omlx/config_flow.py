@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, NamedTuple
 
 import aiohttp
 import voluptuous as vol
@@ -49,77 +49,84 @@ DATA_SCHEMA = vol.Schema(
 )
 
 
-def _connection_from_input(
-    user_input: dict[str, Any],
-) -> tuple[str, int, str, bool, bool, str]:
+class _Connection(NamedTuple):
+    """Validated connection settings extracted from submitted form data."""
+
+    host: str
+    port: int
+    api_key: str
+    use_https: bool
+    verify_ssl: bool
+    chat_model: str
+
+
+def _connection_from_input(user_input: dict[str, Any]) -> _Connection:
     """Extract validated connection settings from submitted form data."""
     host, url_port = parse_host_port(user_input[CONF_HOST])
     port = user_input[CONF_PORT]
     if url_port is not None and port == DEFAULT_PORT:
         port = url_port
-    return (
-        host,
-        port,
-        str(user_input.get(CONF_API_KEY, "")).strip(),
-        bool(user_input.get(CONF_USE_HTTPS, False)),
-        bool(user_input.get(CONF_VERIFY_SSL, True)),
-        str(user_input.get(CONF_CHAT_MODEL, "") or "").strip(),
+    return _Connection(
+        host=host,
+        port=port,
+        api_key=str(user_input.get(CONF_API_KEY, "")).strip(),
+        use_https=bool(user_input.get(CONF_USE_HTTPS, False)),
+        verify_ssl=bool(user_input.get(CONF_VERIFY_SSL, True)),
+        chat_model=str(user_input.get(CONF_CHAT_MODEL, "") or "").strip(),
     )
 
 
-def _entry_data(
-    host: str,
-    port: int,
-    api_key: str,
-    use_https: bool,
-    verify_ssl: bool,
-    chat_model: str,
-) -> dict[str, Any]:
+def _entry_data(connection: _Connection) -> dict[str, Any]:
     """Build the config entry data dict stored for a connection."""
     return {
-        CONF_HOST: host,
-        CONF_PORT: port,
-        CONF_API_KEY: api_key,
-        CONF_USE_HTTPS: use_https,
-        CONF_VERIFY_SSL: verify_ssl,
-        CONF_CHAT_MODEL: chat_model,
+        CONF_HOST: connection.host,
+        CONF_PORT: connection.port,
+        CONF_API_KEY: connection.api_key,
+        CONF_USE_HTTPS: connection.use_https,
+        CONF_VERIFY_SSL: connection.verify_ssl,
+        CONF_CHAT_MODEL: connection.chat_model,
     }
 
 
 def _suggested_data(entry: ConfigEntry) -> dict[str, Any]:
     """Form suggestions from the stored entry (options chat model wins)."""
     return _entry_data(
-        entry.data[CONF_HOST],
-        entry.data[CONF_PORT],
-        entry.data.get(CONF_API_KEY, ""),
-        bool(entry.data.get(CONF_USE_HTTPS, False)),
-        bool(entry.data.get(CONF_VERIFY_SSL, True)),
-        str(
-            entry.options.get(
-                CONF_CHAT_MODEL, entry.data.get(CONF_CHAT_MODEL, "")
-            )
-            or ""
-        ),
+        _Connection(
+            host=entry.data[CONF_HOST],
+            port=entry.data[CONF_PORT],
+            api_key=entry.data.get(CONF_API_KEY, ""),
+            use_https=bool(entry.data.get(CONF_USE_HTTPS, False)),
+            verify_ssl=bool(entry.data.get(CONF_VERIFY_SSL, True)),
+            chat_model=str(
+                entry.options.get(
+                    CONF_CHAT_MODEL, entry.data.get(CONF_CHAT_MODEL, "")
+                )
+                or ""
+            ),
+        )
     )
 
 
-async def _async_validate(
-    hass: HomeAssistant,
-    host: str,
-    port: int,
-    api_key: str,
-    use_https: bool = False,
-    verify_ssl: bool = True,
-) -> str | None:
+async def _async_validate(hass: HomeAssistant, connection: _Connection) -> str | None:
     """Return a translation error key, or None when the server answers."""
     try:
         await async_fetch_stats(
-            hass, host, port, api_key, use_https=use_https, verify_ssl=verify_ssl
+            hass,
+            connection.host,
+            connection.port,
+            connection.api_key,
+            use_https=connection.use_https,
+            verify_ssl=connection.verify_ssl,
         )
     except aiohttp.ClientResponseError as err:
         return "invalid_auth" if err.status in (401, 403) else "cannot_connect"
     except (aiohttp.ClientError, TimeoutError, TypeError, ValueError) as err:
-        _LOGGER.debug("Cannot connect to oMLX at %s:%s: %s", host, port, err)
+        _LOGGER.debug(
+            "Cannot connect to oMLX at %s:%s: %s",
+            connection.host,
+            connection.port,
+            err,
+        )
         return "cannot_connect"
     return None
 
@@ -141,14 +148,8 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            (
-                host,
-                port,
-                api_key,
-                use_https,
-                verify_ssl,
-                chat_model,
-            ) = _connection_from_input(user_input)
+            connection = _connection_from_input(user_input)
+            host, port = connection.host, connection.port
 
             if not host:
                 errors["base"] = "invalid_host"
@@ -156,15 +157,13 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(f"{host}:{port}")
                 self._abort_if_unique_id_configured()
                 if error := await _async_validate(
-                    self.hass, host, port, api_key, use_https, verify_ssl
+                    self.hass, connection
                 ):
                     errors["base"] = error
                 else:
                     return self.async_create_entry(
                         title=f"{host}:{port}",
-                        data=_entry_data(
-                            host, port, api_key, use_https, verify_ssl, chat_model
-                        ),
+                        data=_entry_data(connection),
                     )
 
         schema = (
@@ -190,14 +189,8 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
         form_shown = getattr(self, "_reconfigure_form_shown", False)
         if user_input is not None and form_shown:
             suggested = user_input
-            (
-                host,
-                port,
-                api_key,
-                use_https,
-                verify_ssl,
-                chat_model,
-            ) = _connection_from_input(user_input)
+            connection = _connection_from_input(user_input)
+            host, port = connection.host, connection.port
 
             if not host:
                 errors["base"] = "invalid_host"
@@ -208,7 +201,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                 if existing is not None and existing.entry_id != entry.entry_id:
                     return self.async_abort(reason="already_configured")
                 if error := await _async_validate(
-                    self.hass, host, port, api_key, use_https, verify_ssl
+                    self.hass, connection
                 ):
                     errors["base"] = error
                 else:
@@ -216,9 +209,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                         entry,
                         unique_id=f"{host}:{port}",
                         title=f"{host}:{port}",
-                        data=_entry_data(
-                            host, port, api_key, use_https, verify_ssl, chat_model
-                        ),
+                        data=_entry_data(connection),
                         options={
                             key: value
                             for key, value in entry.options.items()
@@ -253,14 +244,8 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             suggested = user_input
-            (
-                host,
-                port,
-                api_key,
-                use_https,
-                verify_ssl,
-                chat_model,
-            ) = _connection_from_input(user_input)
+            connection = _connection_from_input(user_input)
+            host, port = connection.host, connection.port
 
             if not host:
                 errors["base"] = "invalid_host"
@@ -271,7 +256,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                 if existing is not None and existing.entry_id != entry.entry_id:
                     return self.async_abort(reason="already_configured")
                 if error := await _async_validate(
-                    self.hass, host, port, api_key, use_https, verify_ssl
+                    self.hass, connection
                 ):
                     errors["base"] = error
                 else:
@@ -279,9 +264,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                         entry,
                         unique_id=f"{host}:{port}",
                         title=f"{host}:{port}",
-                        data=_entry_data(
-                            host, port, api_key, use_https, verify_ssl, chat_model
-                        ),
+                        data=_entry_data(connection),
                     )
 
         return self.async_show_form(
