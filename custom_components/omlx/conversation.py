@@ -75,6 +75,47 @@ def _format_tool(tool, custom_serializer) -> dict[str, Any]:
     return {"type": "function", "function": function}
 
 
+async def _user_message(
+    content: UserContent,
+    attachment_cache: dict[int, dict[str, Any] | None] | None,
+) -> dict[str, Any]:
+    """Convert one user content item (incl. image attachments) to a message."""
+    if not content.attachments:
+        return {"role": "user", "content": content.content}
+    parts: list[dict[str, Any]] = []
+    if content.content:
+        parts.append({"type": "text", "text": content.content})
+    for attachment in content.attachments:
+        if not attachment.mime_type.startswith("image/"):
+            continue
+        # Files are re-read on every tool round otherwise;
+        # the cache (keyed by attachment identity, scoped to
+        # one user turn) avoids repeating the I/O + base64.
+        cache_key = id(attachment)
+        if attachment_cache is not None and cache_key in attachment_cache:
+            part = attachment_cache[cache_key]
+        else:
+            try:
+                data = await asyncio.to_thread(attachment.path.read_bytes)
+            except OSError:
+                part = None
+            else:
+                part = {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": (
+                            f"data:{attachment.mime_type};base64,"
+                            f"{base64.b64encode(data).decode()}"
+                        )
+                    },
+                }
+            if attachment_cache is not None:
+                attachment_cache[cache_key] = part
+        if part is not None:
+            parts.append(part)
+    return {"role": "user", "content": parts or content.content}
+
+
 async def _messages_from_chat_log(
     chat_log: ChatLog,
     attachment_cache: dict[int, dict[str, Any] | None] | None = None,
@@ -109,48 +150,7 @@ async def _messages_from_chat_log(
                 ]
             messages.append(message)
         elif isinstance(content, UserContent):
-            if content.attachments:
-                parts: list[dict[str, Any]] = []
-                if content.content:
-                    parts.append({"type": "text", "text": content.content})
-                for attachment in content.attachments:
-                    if not attachment.mime_type.startswith("image/"):
-                        continue
-                    # Files are re-read on every tool round otherwise;
-                    # the cache (keyed by attachment identity, scoped to
-                    # one user turn) avoids repeating the I/O + base64.
-                    cache_key = id(attachment)
-                    if (
-                        attachment_cache is not None
-                        and cache_key in attachment_cache
-                    ):
-                        part = attachment_cache[cache_key]
-                    else:
-                        try:
-                            data = await asyncio.to_thread(
-                                attachment.path.read_bytes
-                            )
-                        except OSError:
-                            part = None
-                        else:
-                            part = {
-                                "type": "image_url",
-                                "image_url": {
-                                    "url": (
-                                        f"data:{attachment.mime_type};base64,"
-                                        f"{base64.b64encode(data).decode()}"
-                                    )
-                                },
-                            }
-                        if attachment_cache is not None:
-                            attachment_cache[cache_key] = part
-                    if part is not None:
-                        parts.append(part)
-                messages.append(
-                    {"role": "user", "content": parts or content.content}
-                )
-            else:
-                messages.append({"role": "user", "content": content.content})
+            messages.append(await _user_message(content, attachment_cache))
         elif isinstance(content, SystemContent):
             messages.append({"role": "system", "content": content.content})
     return messages
