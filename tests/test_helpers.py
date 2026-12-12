@@ -7,6 +7,7 @@ Home Assistant. Only stub the names coordinator.py touches at import time.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import pathlib
 import sys
@@ -512,6 +513,8 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
             "total_size_bytes": 400,
         }
         self.stats_modes = {"session": "ok", "alltime": "ok"}
+        self.usage_totals: object = {"requests": 3, "total_tokens": 45008437}
+        self.models_value: object = [{"id": "m1"}, {"id": "m2"}, {"id": "m3"}, "junk"]
         self.json_modes = {
             "device": "ok",
             "models": "ok",
@@ -534,6 +537,8 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
             raise aiohttp.ClientResponseError(status=401)
         if mode == "conn":
             raise aiohttp.ClientConnectionError("down")
+        if mode == "cancel":
+            raise asyncio.CancelledError
 
     async def _fake_stats(self, hass, connection, scope="session"):
         self.calls.append(("stats", scope))
@@ -558,12 +563,12 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
             }
         if path == "/admin/api/usage?range=today":
             self._maybe_raise(self.json_modes["usage"])
-            return {"totals": {"requests": 3, "total_tokens": 45008437}}
+            return {"totals": self.usage_totals}
         if path == "/admin/api/global-settings":
             self._maybe_raise(self.json_modes["settings"])
             return {"scheduler": {"max_concurrent_requests": 4}}
         self._maybe_raise(self.json_modes["models"])
-        return {"models": [{"id": "m1"}, {"id": "m2"}, {"id": "m3"}, "junk"]}
+        return {"models": self.models_value}
 
     def _make_coordinator(self):
         coord = coord_module.OMLXDataUpdateCoordinator.__new__(
@@ -739,6 +744,9 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         self.runtime_cache = {"disk_max_bytes": 100, "total_size_bytes": float("nan")}
         data = await coord._async_update_data()
         self.assertNotIn("ssd_cache_free_bytes", data)
+        self.runtime_cache = {"disk_max_bytes": True, "total_size_bytes": 1}
+        data = await coord._async_update_data()
+        self.assertNotIn("ssd_cache_free_bytes", data)
 
     async def test_phase_counts_derived(self) -> None:
         coord = self._make_coordinator()
@@ -792,6 +800,105 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         data = await coord._async_update_data()
         self.assertIsNone(data["device_info"])
         self.assertIsNone(data["models_total"])
+
+    async def test_backoff_doubles_and_caps(self) -> None:
+        coord = self._make_coordinator()
+        self.stats_modes["session"] = "conn"
+        with self.assertRaises(coord_module.UpdateFailed):
+            await coord._async_update_data()
+        # Past the grace window each failure doubles the probe interval,
+        # capped at UNREACHABLE_MAX_PROBE_INTERVAL (1800 s with idle=15).
+        coord._failure_since = time.monotonic() - 301
+        for expected in (30, 60, 120, 240, 480, 960, 1800, 1800):
+            with self.assertRaises(coord_module.UpdateFailed):
+                await coord._async_update_data()
+            self.assertEqual(coord.update_interval, timedelta(seconds=expected))
+
+    async def test_success_resets_backoff(self) -> None:
+        coord = self._make_coordinator()
+        self.stats_modes["session"] = "conn"
+        with self.assertRaises(coord_module.UpdateFailed):
+            await coord._async_update_data()
+        coord._failure_since = time.monotonic() - 301
+        with self.assertRaises(coord_module.UpdateFailed):
+            await coord._async_update_data()
+        self.assertEqual(coord.update_interval, timedelta(seconds=30))
+        self.stats_modes["session"] = "ok"
+        await coord._async_update_data()
+        self.assertEqual(coord._consecutive_failures, 0)
+        self.assertIsNone(coord._failure_since)
+        self.assertEqual(coord._post_grace_failures, 0)
+        self.assertEqual(coord.update_interval, timedelta(seconds=15))
+
+    def test_set_interval_resets_backoff(self) -> None:
+        coord = self._make_coordinator()
+        coord._consecutive_failures = 3
+        coord._failure_since = time.monotonic()
+        coord._post_grace_failures = 2
+        coord.set_update_interval(20)
+        self.assertEqual(coord._consecutive_failures, 0)
+        self.assertIsNone(coord._failure_since)
+        self.assertEqual(coord._post_grace_failures, 0)
+        self.assertEqual(coord.update_interval, timedelta(seconds=20))
+
+    async def test_cancellation_propagates(self) -> None:
+        # Session cancellation is not converted to UpdateFailed/backoff.
+        coord = self._make_coordinator()
+        self.stats_modes["session"] = "cancel"
+        with self.assertRaises(asyncio.CancelledError):
+            await coord._async_update_data()
+        self.assertEqual(coord._consecutive_failures, 0)
+
+        # All-time cancellation propagates even with stale data available.
+        self.stats_modes["session"] = "ok"
+        coord = self._make_coordinator()
+        await coord._async_update_data()
+        self.stats_modes["alltime"] = "cancel"
+        coord._alltime_fetched_at = time.monotonic() - 301
+        with self.assertRaises(asyncio.CancelledError):
+            await coord._async_update_data()
+
+        # Swallowed endpoints propagate cancellation too.
+        self.stats_modes["alltime"] = "ok"
+        coord = self._make_coordinator()
+        self.json_modes["device"] = "cancel"
+        with self.assertRaises(asyncio.CancelledError):
+            await coord._async_update_data()
+
+    async def test_malformed_usage_and_models_keep_previous(self) -> None:
+        coord = self._make_coordinator()
+        data = await coord._async_update_data()
+        self.assertEqual(data["models_total"], 3)
+        self.usage_totals = "bogus"
+        self.models_value = "bogus"
+        coord._usage_fetched_at = time.monotonic() - 301
+        coord._models_fetched_at = time.monotonic() - 3601
+        data = await coord._async_update_data()
+        self.assertEqual(data["usage_today"]["requests"], 3)
+        self.assertEqual(data["models_total"], 3)
+        # Timestamps still refresh, so malformed payloads are not
+        # retried on every poll.
+        self.calls.clear()
+        await coord._async_update_data()
+        self.assertNotIn(("json", "/admin/api/usage?range=today"), self.calls)
+        self.assertNotIn(("json", "/admin/api/models"), self.calls)
+
+    async def test_device_failure_retries_after_throttle(self) -> None:
+        coord = self._make_coordinator()
+        self.json_modes["device"] = "conn"
+        data = await coord._async_update_data()
+        self.assertIsNone(data["device_info"])
+        device_call = ("json", "/admin/api/device-info")
+        self.assertEqual(self.calls.count(device_call), 1)
+        # An immediate re-poll does not retry the failed endpoint.
+        await coord._async_update_data()
+        self.assertEqual(self.calls.count(device_call), 1)
+        # After the throttle window it retries and caches the result.
+        self.json_modes["device"] = "ok"
+        coord._device_info_fetched_at = time.monotonic() - 301
+        data = await coord._async_update_data()
+        self.assertEqual(self.calls.count(device_call), 2)
+        self.assertEqual(data["device_info"]["chip_name"], "M6")
 
 
 class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
