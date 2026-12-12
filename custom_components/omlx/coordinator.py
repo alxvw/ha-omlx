@@ -24,6 +24,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .const import (
     ACTION_TIMEOUT,
     ALLTIME_REFRESH_INTERVAL,
+    BINARY_UNIT_BASE,
     CHAT_TIMEOUT,
     CONF_API_KEY,
     CONF_CHAT_MODEL,
@@ -177,9 +178,9 @@ def human_bytes(value: Any) -> Any:
     unit = "B"
     for next_unit in ("B", "KiB", "MiB", "GiB", "TiB"):
         unit = next_unit
-        if size < 1024:
+        if size < BINARY_UNIT_BASE:
             break
-        size /= 1024
+        size /= BINARY_UNIT_BASE
     else:
         unit = "PiB"
     return f"{sign}{size:.0f} {unit}" if unit == "B" else f"{sign}{size:.2f} {unit}"

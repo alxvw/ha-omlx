@@ -18,7 +18,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import BINARY_UNIT_BASE, DOMAIN
 from .coordinator import (
     OMLXDataUpdateCoordinator,
     human_bytes,
@@ -509,7 +509,11 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
     @property
     def _scale_multiplier(self) -> float:
         """Device memory is reported in GiB; convert to bytes for data_size."""
-        return 1024**3 if self.entity_description.key == "device_memory" else 1
+        return (
+            BINARY_UNIT_BASE**3
+            if self.entity_description.key == "device_memory"
+            else 1
+        )
 
     @property
     def native_value(self) -> Any:
