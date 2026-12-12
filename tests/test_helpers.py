@@ -721,6 +721,10 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         await coord._async_update_data()
         self.assertTrue(coord._models_loaded)
         self.assertEqual(coord.update_interval, timedelta(seconds=5))
+        self.session_models = ["junk"]
+        await coord._async_update_data()
+        self.assertFalse(coord._models_loaded)
+        self.assertEqual(coord.update_interval, timedelta(seconds=15))
         self.session_models = []
         await coord._async_update_data()
         self.assertEqual(coord.update_interval, timedelta(seconds=15))
