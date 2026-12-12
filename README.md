@@ -1,10 +1,13 @@
 # oMLX for Home Assistant (Unofficial)
 
 Unofficial integration for Home Assistant's built-in Marketplace (formerly
-HACS) that polls an [oMLX](https://github.com/jundot/omlx)
-server's `/admin/api/stats` endpoint and exposes its statistics as Home
-Assistant entities. The polling interval is adjustable from HA itself via a
-number entity. This project is not affiliated with or endorsed by oMLX.
+HACS) for [oMLX](https://github.com/jundot/omlx) servers. It does two
+things: it polls the server's admin stats API and exposes them as Home
+Assistant entities, and it adds a conversation agent backed by the server's
+OpenAI-compatible chat endpoint, so oMLX models can power Assist (including
+tool calling to control exposed entities). The polling interval is
+adjustable from HA itself via a number entity. This project is not
+affiliated with or endorsed by oMLX.
 
 Last tested on **oMLX 0.8.6rc1** and verified live against a current oMLX
 server (Dec 2026).
@@ -16,6 +19,9 @@ server (Dec 2026).
 
 ## Features
 
+- Conversation agent for Assist: streamed responses, tool calling (expose
+  entities to enable tools), image attachments, and reasoning output shown
+  as thinking content, with the model switchable at runtime.
 - 51 sensors per server: session and all-time counters, speeds, memory,
   cache (incl. free space), request phases, device info, discovered models,
   today's usage, and settings.
@@ -24,7 +30,6 @@ server (Dec 2026).
 - Reconfigure and re-authentication flows built in.
 - Diagnostics download with the API key redacted.
 - Action buttons: reload models, clear stats/caches.
-- Conversation agent with tool calling (expose entities to enable tools).
 - Efficient polling: all-time stats throttled, unchanged sensors not rewritten,
   and exponential backoff while the server is unreachable.
 
