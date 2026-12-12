@@ -522,6 +522,9 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
         # HA rejects non-finite numeric states; treat them as unknown.
         if isinstance(value, float) and not math.isfinite(value):
             return None
+        # bool is an int subclass but never a valid measurement here.
+        if isinstance(value, bool):
+            return None
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             divisor = self._scale_divisor
             if divisor != 1:
@@ -539,7 +542,11 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
             return {"human_readable": readable} if readable is not None else None
         if self._scale_divisor != 1:
             raw = value_at(self.coordinator.data or {}, self.entity_description.path)
-            if raw is None or (isinstance(raw, float) and not math.isfinite(raw)):
+            if (
+                raw is None
+                or isinstance(raw, bool)
+                or (isinstance(raw, float) and not math.isfinite(raw))
+            ):
                 return None
             return {"human_readable": human_count(raw), "raw_value": raw}
         return None

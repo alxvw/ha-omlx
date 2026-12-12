@@ -987,6 +987,13 @@ class SensorEntityTests(unittest.TestCase):
         )
         self.assertIsNone(ent.native_value)
         self.assertIsNone(ent.extra_state_attributes)
+        ent, _, _ = self._make("total_requests", {"total_requests": True})
+        self.assertIsNone(ent.native_value)
+        ent, _, _ = self._make(
+            "total_tokens_served", {"total_tokens_served": True}
+        )
+        self.assertIsNone(ent.native_value)
+        self.assertIsNone(ent.extra_state_attributes)
 
     def test_usage_and_settings_sensors(self) -> None:
         ent, _, _ = self._make(
