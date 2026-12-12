@@ -1697,6 +1697,74 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(coord.conversation_model(), "configured-1")
 
 
+class FetchJsonTests(unittest.IsolatedAsyncioTestCase):
+    """Real async_fetch_json/async_fetch_stats request construction."""
+
+    def setUp(self) -> None:
+        self.get_calls: list[tuple] = []
+        self.payload = {"ok": True}
+        self.mode = "ok"
+        test_case = self
+
+        class FakeResp:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def raise_for_status(self) -> None:
+                if test_case.mode == "401":
+                    raise sys.modules["aiohttp"].ClientResponseError(status=401)
+
+            async def json(self, content_type=None):
+                return test_case.payload
+
+        class FakeSession:
+            def get(self_, url, **kwargs):
+                test_case.get_calls.append((url, kwargs))
+                return FakeResp()
+
+        self._orig = coord_module.async_get_clientsession
+        coord_module.async_get_clientsession = lambda hass: FakeSession()
+        self.addCleanup(
+            setattr, coord_module, "async_get_clientsession", self._orig
+        )
+
+    async def test_https_url_headers_and_ssl_opt_out(self) -> None:
+        conn = coord_module._Connection("h", 8443, "secret", True, False, "")
+        data = await coord_module.async_fetch_json(
+            object(), conn, "/admin/api/models"
+        )
+        self.assertEqual(data, {"ok": True})
+        url, kwargs = self.get_calls[-1]
+        self.assertEqual(url, "https://h:8443/admin/api/models")
+        self.assertEqual(kwargs["headers"], {"Authorization": "Bearer secret"})
+        self.assertIs(kwargs["ssl"], False)
+        self.assertEqual(kwargs["timeout"].total, coord_module.REQUEST_TIMEOUT)
+
+    async def test_stats_ipv6_no_auth_no_ssl_kwarg(self) -> None:
+        conn = coord_module._Connection("::1", 8000, "", False, True, "")
+        await coord_module.async_fetch_stats(object(), conn)
+        url, kwargs = self.get_calls[-1]
+        self.assertEqual(url, "http://[::1]:8000/admin/api/stats?scope=session")
+        self.assertEqual(kwargs["headers"], {})
+        self.assertNotIn("ssl", kwargs)
+
+    async def test_non_dict_payload_raises_type_error(self) -> None:
+        self.payload = [1, 2]
+        conn = coord_module._Connection("h", 8000, "", False, True, "")
+        with self.assertRaises(TypeError):
+            await coord_module.async_fetch_json(object(), conn, "/x")
+
+    async def test_http_error_propagates(self) -> None:
+        self.mode = "401"
+        conn = coord_module._Connection("h", 8000, "k", False, True, "")
+        with self.assertRaises(sys.modules["aiohttp"].ClientResponseError) as ctx:
+            await coord_module.async_fetch_json(object(), conn, "/x")
+        self.assertEqual(ctx.exception.status, 401)
+
+
 class SelectEntityTests(unittest.IsolatedAsyncioTestCase):
     """Chat model dropdown options, selection and dedup."""
 
