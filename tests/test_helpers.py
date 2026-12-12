@@ -714,6 +714,12 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         self.runtime_cache = {}
         data = await coord._async_update_data()
         self.assertNotIn("ssd_cache_free_bytes", data)
+        self.runtime_cache = {"disk_max_bytes": float("inf"), "total_size_bytes": 1}
+        data = await coord._async_update_data()
+        self.assertNotIn("ssd_cache_free_bytes", data)
+        self.runtime_cache = {"disk_max_bytes": 100, "total_size_bytes": float("nan")}
+        data = await coord._async_update_data()
+        self.assertNotIn("ssd_cache_free_bytes", data)
 
     async def test_phase_counts_derived(self) -> None:
         coord = self._make_coordinator()
@@ -1546,6 +1552,10 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
             b'data: {"choices":"nope"}\n',
             b'data: {"choices":["nope"]}\n',
             b'data: {"choices":[{"delta":"nope"}]}\n',
+            b'data: {"choices":[{"delta":{"tool_calls":5},"finish_reason":null}]}\n',
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":true,"id":"c9","function":{"name":42,"arguments":123}}]},"finish_reason":null}]}\n',
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":"nope"}]},"finish_reason":null}]}\n',
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"edge","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n',
             b'data: {"choices":[{"delta":{"tool_calls":["nope", {"index":"x","id":"c1","function":{"name":"t","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n',
             b'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n',
             b"data: [DONE]\n",
@@ -1556,8 +1566,8 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
             async for delta in coord.async_chat_stream("m1", [], [])
         ]
         tool_calls = [tc for d in deltas for tc in d.get("tool_calls") or []]
-        self.assertEqual(len(tool_calls), 1)
-        self.assertEqual(tool_calls[0].tool_name, "t")
+        self.assertEqual([tc.tool_name for tc in tool_calls], ["edge", "t"])
+        self.assertEqual([tc.id for tc in tool_calls], ["c9", "c1"])
         contents = [d.get("content") for d in deltas if d.get("content")]
         self.assertEqual(contents, ["ok"])
 
@@ -1588,6 +1598,18 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
     async def test_stream_invalid_tool_arguments(self) -> None:
         self.lines = [
             b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"t","arguments":"not json"}}]},"finish_reason":"tool_calls"}]}\n',
+            b"data: [DONE]\n",
+        ]
+        coord = self._make_coord()
+        error = sys.modules["homeassistant.exceptions"].HomeAssistantError
+        with self.assertRaises(error) as ctx:
+            async for _ in coord.async_chat_stream("m1", [], []):
+                pass
+        self.assertIn("invalid tool call", str(ctx.exception))
+
+    async def test_stream_empty_tool_name_invalid(self) -> None:
+        self.lines = [
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n',
             b"data: [DONE]\n",
         ]
         coord = self._make_coord()

@@ -201,6 +201,8 @@ def _tool_inputs(fragments: dict[int, dict[str, Any]]) -> list[ToolInput]:
     for index in sorted(fragments):
         fragment = fragments[index]
         try:
+            if not isinstance(fragment["name"], str) or not fragment["name"]:
+                raise TypeError("tool call has no name")
             arguments = json.loads(fragment["arguments"] or "{}")
             if not isinstance(arguments, dict):
                 raise TypeError("tool arguments are not an object")
@@ -423,20 +425,35 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     reasoning_delta = delta.get("reasoning_content")
                     if isinstance(reasoning_delta, str) and reasoning_delta:
                         yield {"thinking_content": reasoning_delta}
-                    for raw_call in delta.get("tool_calls") or []:
+                    raw_calls = delta.get("tool_calls")
+                    if not isinstance(raw_calls, list):
+                        raw_calls = []
+                    for raw_call in raw_calls:
                         if not isinstance(raw_call, dict):
                             continue
                         raw_index = raw_call.get("index", 0)
-                        index = raw_index if isinstance(raw_index, int) else 0
+                        index = (
+                            raw_index
+                            if isinstance(raw_index, int)
+                            and not isinstance(raw_index, bool)
+                            else 0
+                        )
                         fragment = fragments.setdefault(
                             index,
                             {"id": None, "name": "", "arguments": ""},
                         )
-                        if raw_call.get("id"):
-                            fragment["id"] = raw_call["id"]
-                        function = raw_call.get("function") or {}
-                        fragment["name"] += function.get("name") or ""
-                        fragment["arguments"] += function.get("arguments") or ""
+                        raw_id = raw_call.get("id")
+                        if isinstance(raw_id, str) and raw_id:
+                            fragment["id"] = raw_id
+                        function = raw_call.get("function")
+                        if not isinstance(function, dict):
+                            function = {}
+                        name_part = function.get("name")
+                        if isinstance(name_part, str):
+                            fragment["name"] += name_part
+                        args_part = function.get("arguments")
+                        if isinstance(args_part, str):
+                            fragment["arguments"] += args_part
                     if choice.get("finish_reason") == "tool_calls" and fragments:
                         yield {"tool_calls": _tool_inputs(fragments)}
                         fragments.clear()
@@ -705,8 +722,10 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if (
                 isinstance(disk_max, (int, float))
                 and not isinstance(disk_max, bool)
+                and math.isfinite(disk_max)
                 and isinstance(total_size, (int, float))
                 and not isinstance(total_size, bool)
+                and math.isfinite(total_size)
             ):
                 data["ssd_cache_free_bytes"] = max(0, disk_max - total_size)
 
