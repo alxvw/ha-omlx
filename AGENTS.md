@@ -15,7 +15,7 @@ custom_components/omlx/
   const.py        domain, config keys, defaults/throttles/backoff constants
   coordinator.py  API client, host parsing, data coordinator, helpers
   config_flow.py  setup / reconfigure / reauth flows
-  sensor.py       49 sensors (41 base + 8 all-time)
+  sensor.py       51 sensors (43 base + 8 all-time)
   number.py       2 poll-interval entities (idle / model-loaded)
   button.py       5 admin action buttons (see warning below)
   conversation.py conversation agent (HA ChatLog API, tool calling)

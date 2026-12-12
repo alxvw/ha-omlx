@@ -16,9 +16,9 @@ server (Dec 2026).
 
 ## Features
 
-- 49 sensors per server: session and all-time counters, speeds, memory,
-  cache (incl. free space), device info, discovered models, today's usage,
-  and settings.
+- 51 sensors per server: session and all-time counters, speeds, memory,
+  cache (incl. free space), request phases, device info, discovered models,
+  today's usage, and settings.
 - Adjustable polling intervals: 15 s idle / 5 s with a model loaded.
 - Human-readable values that still graph (see below).
 - Reconfigure and re-authentication flows built in.
@@ -67,11 +67,12 @@ they increase recorder/database load from frequently changing counters
 
 ## Entities
 
-One device per configured server, with 49 sensors:
+One device per configured server, with 51 sensors:
 
 - Current **session** (counters reset when the oMLX process restarts): total
   tokens served, requests, prompt/completion/cached tokens, cache efficiency,
-  prefill and generation speed, uptime, active and waiting requests, loaded
+  prefill and generation speed, uptime, active, waiting, prefilling and
+  generating requests, loaded
   model count, model memory used and limit, memory-pressure values and level,
   plus SSD/hot cache sizes, SSD free space, limits and entry counts.
 - **All-time** copies (prefixed "All-time") of the traffic and performance

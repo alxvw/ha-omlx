@@ -401,6 +401,20 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         path="ssd_cache_free_bytes",
     ),
+    OMLXSensorEntityDescription(
+        key="total_prefilling_requests",
+        name="Prefilling requests",
+        icon="mdi:clock-outline",
+        state_class=SensorStateClass.MEASUREMENT,
+        path="total_prefilling_requests",
+    ),
+    OMLXSensorEntityDescription(
+        key="total_generating_requests",
+        name="Generating requests",
+        icon="mdi:progress-clock",
+        state_class=SensorStateClass.MEASUREMENT,
+        path="total_generating_requests",
+    ),
 )
 
 # Token counters are scaled to millions for display (unit "M tokens").

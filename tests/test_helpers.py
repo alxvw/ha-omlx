@@ -715,6 +715,18 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         data = await coord._async_update_data()
         self.assertNotIn("ssd_cache_free_bytes", data)
 
+    async def test_phase_counts_derived(self) -> None:
+        coord = self._make_coordinator()
+        self.session_models = [
+            {"id": "m1", "prefilling": [{}, {}], "generating": [{}]},
+            {"id": "m2", "prefilling": [], "generating": [{}, {}, {}]},
+            "junk",
+            {"id": "m3"},
+        ]
+        data = await coord._async_update_data()
+        self.assertEqual(data["total_prefilling_requests"], 2)
+        self.assertEqual(data["total_generating_requests"], 4)
+
     async def test_alltime_stale_fallback(self) -> None:
         coord = self._make_coordinator()
         await coord._async_update_data()
@@ -989,6 +1001,10 @@ class SensorEntityTests(unittest.TestCase):
         self.assertEqual(
             ent.extra_state_attributes, {"human_readable": "16.00 GiB"}
         )
+        ent, _, _ = self._make(
+            "total_prefilling_requests", {"total_prefilling_requests": 3}
+        )
+        self.assertEqual(ent.native_value, 3)
 
     def test_dedup_skips_unchanged_writes(self) -> None:
         ent, coord, writes = self._make("total_requests", {"total_requests": 5})

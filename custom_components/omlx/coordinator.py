@@ -644,6 +644,19 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             active_models.get("models") if isinstance(active_models, dict) else None
         )
         self._models_loaded = isinstance(models_list, list) and len(models_list) > 0
+        if isinstance(models_list, list):
+            data["total_prefilling_requests"] = sum(
+                len(model["prefilling"])
+                for model in models_list
+                if isinstance(model, dict)
+                and isinstance(model.get("prefilling"), list)
+            )
+            data["total_generating_requests"] = sum(
+                len(model["generating"])
+                for model in models_list
+                if isinstance(model, dict)
+                and isinstance(model.get("generating"), list)
+            )
 
         # Today's usage aggregates and read-only settings: same 5-minute
         # cadence as all-time stats; failures keep previous data.
