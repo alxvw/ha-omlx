@@ -67,7 +67,10 @@ def _format_tool(tool, custom_serializer) -> dict[str, Any]:
     return {"type": "function", "function": function}
 
 
-async def _messages_from_chat_log(chat_log: ChatLog) -> list[dict[str, Any]]:
+async def _messages_from_chat_log(
+    chat_log: ChatLog,
+    attachment_cache: dict[int, dict[str, Any] | None] | None = None,
+) -> list[dict[str, Any]]:
     """Convert chat-log content to OpenAI chat-completions messages."""
     messages: list[dict[str, Any]] = []
     for content in chat_log.content:
@@ -105,23 +108,36 @@ async def _messages_from_chat_log(chat_log: ChatLog) -> list[dict[str, Any]]:
                 for attachment in content.attachments:
                     if not attachment.mime_type.startswith("image/"):
                         continue
-                    try:
-                        data = await asyncio.to_thread(
-                            attachment.path.read_bytes
-                        )
-                    except OSError:
-                        continue
-                    parts.append(
-                        {
-                            "type": "image_url",
-                            "image_url": {
-                                "url": (
-                                    f"data:{attachment.mime_type};base64,"
-                                    f"{base64.b64encode(data).decode()}"
-                                )
-                            },
-                        }
-                    )
+                    # Files are re-read on every tool round otherwise;
+                    # the cache (keyed by attachment identity, scoped to
+                    # one user turn) avoids repeating the I/O + base64.
+                    cache_key = id(attachment)
+                    if (
+                        attachment_cache is not None
+                        and cache_key in attachment_cache
+                    ):
+                        part = attachment_cache[cache_key]
+                    else:
+                        try:
+                            data = await asyncio.to_thread(
+                                attachment.path.read_bytes
+                            )
+                        except OSError:
+                            part = None
+                        else:
+                            part = {
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": (
+                                        f"data:{attachment.mime_type};base64,"
+                                        f"{base64.b64encode(data).decode()}"
+                                    )
+                                },
+                            }
+                        if attachment_cache is not None:
+                            attachment_cache[cache_key] = part
+                    if part is not None:
+                        parts.append(part)
                 messages.append(
                     {"role": "user", "content": parts or content.content}
                 )
@@ -201,9 +217,12 @@ class OMLXConversationEntity(CoordinatorEntity, ConversationEntity):
             else []
         )
 
+        attachment_cache: dict[int, dict[str, Any] | None] = {}
         for _ in range(MAX_TOOL_ITERATIONS):
             stream = self.coordinator.async_chat_stream(
-                model, await _messages_from_chat_log(chat_log), tools
+                model,
+                await _messages_from_chat_log(chat_log, attachment_cache),
+                tools,
             )
             async for _ in chat_log.async_add_delta_content_stream(
                 self.entity_id, stream

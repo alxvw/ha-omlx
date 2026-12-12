@@ -431,6 +431,8 @@ class NormalizeIntervalTests(unittest.TestCase):
             (99999, 3600),
             ("120", 120),
             (None, 15),
+            (True, 15),
+            (False, 15),
             ("abc", 15),
             (float("nan"), 15),
             (float("inf"), 15),
@@ -1448,6 +1450,32 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
             [{"type": "text", "text": "missing file"}],
         )
         self.assertEqual(messages[2], {"role": "user", "content": "plain"})
+
+    async def test_attachment_cache_avoids_rereads(self) -> None:
+        class CountingPath:
+            def __init__(self) -> None:
+                self.reads = 0
+
+            def read_bytes(self) -> bytes:
+                self.reads += 1
+                return b"\x89PNGdata"
+
+        counting = CountingPath()
+        sent = types.SimpleNamespace(mime_type="image/png", path=counting)
+        chat_log = types.SimpleNamespace(
+            content=[
+                self.content_types.UserContent(
+                    content="look", attachments=[sent]
+                )
+            ]
+        )
+        cache: dict = {}
+        first = await self.conv._messages_from_chat_log(chat_log, cache)
+        second = await self.conv._messages_from_chat_log(chat_log, cache)
+        self.assertEqual(first, second)
+        self.assertEqual(counting.reads, 1)
+        await self.conv._messages_from_chat_log(chat_log)
+        self.assertEqual(counting.reads, 2)
 
     async def test_no_model_available(self) -> None:
         class FakeCoordinator:

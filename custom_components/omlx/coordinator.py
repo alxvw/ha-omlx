@@ -188,6 +188,8 @@ def human_count(value: Any) -> Any:
 
 def normalize_interval(value: Any) -> int:
     """Clamp a stored or entered interval to the supported range."""
+    if isinstance(value, bool):
+        return DEFAULT_UPDATE_INTERVAL
     try:
         seconds = int(value)
     except (TypeError, ValueError, OverflowError):
