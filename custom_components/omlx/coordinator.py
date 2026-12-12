@@ -266,6 +266,24 @@ def _accumulate_tool_fragments(
             fragment["arguments"] += args_part
 
 
+def _delta_from_chunk(data_str: bytes) -> tuple[dict[str, Any], Any] | None:
+    """Parse one SSE data payload into (delta, finish_reason), or None to skip."""
+    try:
+        chunk = json.loads(data_str)
+    except ValueError:
+        return None
+    choices = chunk.get("choices") if isinstance(chunk, dict) else None
+    if not isinstance(choices, list) or not choices:
+        return None
+    choice = choices[0]
+    if not isinstance(choice, dict):
+        return None
+    delta = choice.get("delta") or {}
+    if not isinstance(delta, dict):
+        return None
+    return delta, choice.get("finish_reason")
+
+
 def _request_error_message(err: BaseException, failure_prefix: str) -> str:
     """Map a request failure to the user-facing HomeAssistantError text."""
     if isinstance(err, aiohttp.ClientResponseError):
@@ -456,19 +474,10 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     data_str = line[5:].strip()
                     if not data_str or data_str == b"[DONE]":
                         continue
-                    try:
-                        chunk = json.loads(data_str)
-                    except ValueError:
+                    parsed = _delta_from_chunk(data_str)
+                    if parsed is None:
                         continue
-                    choices = chunk.get("choices") if isinstance(chunk, dict) else None
-                    if not isinstance(choices, list) or not choices:
-                        continue
-                    choice = choices[0]
-                    if not isinstance(choice, dict):
-                        continue
-                    delta = choice.get("delta") or {}
-                    if not isinstance(delta, dict):
-                        continue
+                    delta, finish_reason = parsed
                     content_delta = delta.get("content")
                     if isinstance(content_delta, str) and content_delta:
                         yield {"content": content_delta}
@@ -476,7 +485,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if isinstance(reasoning_delta, str) and reasoning_delta:
                         yield {"thinking_content": reasoning_delta}
                     _accumulate_tool_fragments(fragments, delta.get("tool_calls"))
-                    if choice.get("finish_reason") == "tool_calls" and fragments:
+                    if finish_reason == "tool_calls" and fragments:
                         yield {"tool_calls": _tool_inputs(fragments)}
                         fragments.clear()
                 if fragments:
