@@ -763,6 +763,20 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
             data["alltime"], {"scope": "alltime", "active_models": {"models": []}}
         )
 
+    async def test_alltime_auth_failure_raises(self) -> None:
+        auth_failed = sys.modules["homeassistant.exceptions"].ConfigEntryAuthFailed
+        coord = self._make_coordinator()
+        self.stats_modes["alltime"] = "401"
+        with self.assertRaises(auth_failed):
+            await coord._async_update_data()
+
+    async def test_alltime_first_fetch_failure_fails_update(self) -> None:
+        coord = self._make_coordinator()
+        self.stats_modes["alltime"] = "conn"
+        with self.assertRaises(coord_module.UpdateFailed):
+            await coord._async_update_data()
+        self.assertEqual(coord._consecutive_failures, 1)
+
     async def test_auth_failure_mapping(self) -> None:
         auth_failed = sys.modules["homeassistant.exceptions"].ConfigEntryAuthFailed
         coord = self._make_coordinator()
