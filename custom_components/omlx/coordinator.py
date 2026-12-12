@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import time
+from collections.abc import AsyncGenerator
 from datetime import timedelta
 from typing import Any, NoReturn
 from urllib.parse import urlsplit
@@ -16,6 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.llm import ToolInput
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
@@ -192,6 +195,29 @@ def normalize_interval(value: Any) -> int:
     return min(MAX_UPDATE_INTERVAL, max(MIN_UPDATE_INTERVAL, seconds))
 
 
+def _tool_inputs(fragments: dict[int, dict[str, Any]]) -> list[ToolInput]:
+    """Assemble complete ToolInput objects from streamed fragments."""
+    tool_inputs: list[ToolInput] = []
+    for index in sorted(fragments):
+        fragment = fragments[index]
+        try:
+            arguments = json.loads(fragment["arguments"] or "{}")
+            if not isinstance(arguments, dict):
+                raise TypeError("tool arguments are not an object")
+            kwargs: dict[str, Any] = {
+                "tool_name": fragment["name"],
+                "tool_args": arguments,
+            }
+            if fragment["id"]:
+                kwargs["id"] = fragment["id"]
+            tool_inputs.append(ToolInput(**kwargs))
+        except (TypeError, ValueError) as err:
+            raise HomeAssistantError(
+                "Model returned an invalid tool call"
+            ) from err
+    return tool_inputs
+
+
 class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Poll oMLX stats and keep entities in sync."""
 
@@ -340,19 +366,23 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             options.append(self.chat_model)
         return options
 
-    async def async_chat_completion(
+    async def async_chat_stream(
         self,
         model: str,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
-    ) -> dict[str, Any]:
-        """POST /v1/chat/completions (non-streaming) and return parsed JSON."""
+    ) -> AsyncGenerator[dict[str, Any], None]:
+        """Stream /v1/chat/completions deltas (content and complete tool calls).
+
+        Tool-call fragments are accumulated by index and yielded once each,
+        as HA ToolInput objects, when the model finishes its turn.
+        """
         url = f"{base_url(self.host, self.port, self.use_https)}/v1/chat/completions"
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         payload: dict[str, Any] = {
             "model": model,
             "messages": messages,
-            "stream": False,
+            "stream": True,
         }
         if tools:
             payload["tools"] = tools
@@ -367,7 +397,39 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 **ssl_kwargs,
             ) as response:
                 response.raise_for_status()
-                data = await response.json(content_type=None)
+                fragments: dict[int, dict[str, Any]] = {}
+                async for line in response.content:
+                    if not line.startswith(b"data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if not data_str or data_str == b"[DONE]":
+                        continue
+                    try:
+                        chunk = json.loads(data_str)
+                    except ValueError:
+                        continue
+                    choices = chunk.get("choices") if isinstance(chunk, dict) else None
+                    if not choices:
+                        continue
+                    choice = choices[0]
+                    delta = choice.get("delta") or {}
+                    if delta.get("content"):
+                        yield {"content": delta["content"]}
+                    for raw_call in delta.get("tool_calls") or []:
+                        fragment = fragments.setdefault(
+                            raw_call.get("index", 0),
+                            {"id": None, "name": "", "arguments": ""},
+                        )
+                        if raw_call.get("id"):
+                            fragment["id"] = raw_call["id"]
+                        function = raw_call.get("function") or {}
+                        fragment["name"] += function.get("name") or ""
+                        fragment["arguments"] += function.get("arguments") or ""
+                    if choice.get("finish_reason") == "tool_calls" and fragments:
+                        yield {"tool_calls": _tool_inputs(fragments)}
+                        fragments.clear()
+                if fragments:
+                    yield {"tool_calls": _tool_inputs(fragments)}
         except aiohttp.ClientResponseError as err:
             if err.status in (401, 403):
                 raise HomeAssistantError(
@@ -378,10 +440,6 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ) from err
         except (aiohttp.ClientError, TimeoutError) as err:
             raise HomeAssistantError("Could not reach the oMLX server") from err
-
-        if not isinstance(data, dict):
-            raise HomeAssistantError("Unexpected response from the oMLX server")
-        return data
 
     def _record_failure(self) -> None:
         """Back off the poll interval after a failed fetch.
@@ -614,6 +672,18 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._consecutive_failures:
             self._reset_failure_state()
         self.update_interval = timedelta(seconds=self._current_interval())
+
+        runtime_cache = data.get("runtime_cache")
+        if isinstance(runtime_cache, dict):
+            disk_max = runtime_cache.get("disk_max_bytes")
+            total_size = runtime_cache.get("total_size_bytes")
+            if (
+                isinstance(disk_max, (int, float))
+                and not isinstance(disk_max, bool)
+                and isinstance(total_size, (int, float))
+                and not isinstance(total_size, bool)
+            ):
+                data["ssd_cache_free_bytes"] = max(0, disk_max - total_size)
 
         data["alltime"] = self._alltime_data
         data["device_info"] = self._device_info_data

@@ -16,8 +16,9 @@ server (Dec 2026).
 
 ## Features
 
-- 48 sensors per server: session and all-time counters, speeds, memory,
-  cache, device info, discovered models, today's usage, and settings.
+- 49 sensors per server: session and all-time counters, speeds, memory,
+  cache (incl. free space), device info, discovered models, today's usage,
+  and settings.
 - Adjustable polling intervals: 15 s idle / 5 s with a model loaded.
 - Human-readable values that still graph (see below).
 - Reconfigure and re-authentication flows built in.
@@ -66,13 +67,13 @@ they increase recorder/database load from frequently changing counters
 
 ## Entities
 
-One device per configured server, with 48 sensors:
+One device per configured server, with 49 sensors:
 
 - Current **session** (counters reset when the oMLX process restarts): total
   tokens served, requests, prompt/completion/cached tokens, cache efficiency,
   prefill and generation speed, uptime, active and waiting requests, loaded
   model count, model memory used and limit, memory-pressure values and level,
-  plus SSD/hot cache sizes, limits and entry counts.
+  plus SSD/hot cache sizes, SSD free space, limits and entry counts.
 - **All-time** copies (prefixed "All-time") of the traffic and performance
   counters, fetched with `?scope=alltime`. Session stats are fetched on every
   poll; all-time stats refresh at most every 5 minutes to keep request load
@@ -107,7 +108,8 @@ stored in seconds but suggested for display in minutes.
 ## Conversation agent
 
 The device also exposes a conversation agent backed by the oMLX server's
-OpenAI-compatible `/v1/chat/completions` endpoint. Select it in Assist
+OpenAI-compatible `/v1/chat/completions` endpoint (responses stream).
+Select it in Assist
 settings. By default it uses the first loaded model (or the first
 discovered model if none is loaded); set a specific model in the
 **Chat model** field under **Reconfigure**, or change it any time with the

@@ -502,6 +502,10 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.calls: list[tuple[str, str]] = []
         self.session_models: list = []
+        self.runtime_cache: dict = {
+            "disk_max_bytes": 1000,
+            "total_size_bytes": 400,
+        }
         self.stats_modes = {"session": "ok", "alltime": "ok"}
         self.json_modes = {
             "device": "ok",
@@ -532,7 +536,13 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
     ):
         self.calls.append(("stats", scope))
         self._maybe_raise(self.stats_modes[scope])
-        return {"scope": scope, "active_models": {"models": self.session_models}}
+        payload = {
+            "scope": scope,
+            "active_models": {"models": self.session_models},
+        }
+        if scope == "session":
+            payload["runtime_cache"] = self.runtime_cache
+        return payload
 
     async def _fake_json(
         self, hass, host, port, api_key, path, use_https=False, verify_ssl=True
@@ -695,6 +705,15 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         self.session_models = []
         await coord._async_update_data()
         self.assertEqual(coord.update_interval, timedelta(seconds=15))
+
+    async def test_ssd_free_derived(self) -> None:
+        coord = self._make_coordinator()
+        self.runtime_cache = {"disk_max_bytes": 100, "total_size_bytes": 250}
+        data = await coord._async_update_data()
+        self.assertEqual(data["ssd_cache_free_bytes"], 0)
+        self.runtime_cache = {}
+        data = await coord._async_update_data()
+        self.assertNotIn("ssd_cache_free_bytes", data)
 
     async def test_alltime_stale_fallback(self) -> None:
         coord = self._make_coordinator()
@@ -962,6 +981,15 @@ class SensorEntityTests(unittest.TestCase):
         )
         self.assertEqual(ent.native_value, 4)
 
+    def test_ssd_cache_free_sensor(self) -> None:
+        ent, _, _ = self._make(
+            "ssd_cache_free", {"ssd_cache_free_bytes": 17179869184}
+        )
+        self.assertEqual(ent.native_value, 17179869184)
+        self.assertEqual(
+            ent.extra_state_attributes, {"human_readable": "16.00 GiB"}
+        )
+
     def test_dedup_skips_unchanged_writes(self) -> None:
         ent, coord, writes = self._make("total_requests", {"total_requests": 5})
         ent._handle_coordinator_update()
@@ -1191,7 +1219,7 @@ class AsyncPostTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
-    """Tool-calling loop and message conversion for the conversation agent."""
+    """Streaming tool-calling loop for the conversation agent."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -1234,6 +1262,12 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
                 self.llm_api = FakeLLMAPI()
                 self.provided = None
 
+            @property
+            def unresponded_tool_results(self) -> bool:
+                return bool(self.content) and isinstance(
+                    self.content[-1], content_types.ToolResultContent
+                )
+
             async def async_provide_llm_data(
                 self, llm_context, hass_api, prompt, extra_system_prompt
             ) -> None:
@@ -1252,29 +1286,40 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
                     self.content.append(tool_result)
                     yield tool_result
 
+            async def async_add_delta_content_stream(self, agent_id, stream):
+                text = ""
+                tool_calls = []
+                async for delta in stream:
+                    text += delta.get("content") or ""
+                    tool_calls.extend(delta.get("tool_calls") or [])
+                assistant = content_types.AssistantContent(
+                    agent_id=agent_id,
+                    content=text,
+                    tool_calls=tool_calls or None,
+                )
+                async for tool_result in self.async_add_assistant_content(
+                    assistant
+                ):
+                    yield tool_result
+
         return FakeChatLog()
 
     async def test_tool_call_loop(self) -> None:
-        responses = [
-            {
-                "choices": [
-                    {
-                        "message": {
-                            "content": "",
-                            "tool_calls": [
-                                {
-                                    "id": "call-1",
-                                    "function": {
-                                        "name": "light.turn_on",
-                                        "arguments": '{"entity_id": "light.kitchen"}',
-                                    },
-                                }
-                            ],
-                        }
-                    }
-                ]
-            },
-            {"choices": [{"message": {"content": "Done, the light is on."}}]},
+        tool_input_cls = self.llm_types.ToolInput
+        scripted_streams = [
+            [
+                {"content": "Turning it on. "},
+                {
+                    "tool_calls": [
+                        tool_input_cls(
+                            id="call-1",
+                            tool_name="light.turn_on",
+                            tool_args={"entity_id": "light.kitchen"},
+                        )
+                    ]
+                },
+            ],
+            [{"content": "Done, the light is on."}],
         ]
         chat_calls: list[tuple] = []
 
@@ -1282,9 +1327,10 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
             def conversation_model(self):
                 return "test-model"
 
-            async def async_chat_completion(self, model, messages, tools):
+            async def async_chat_stream(self, model, messages, tools):
                 chat_calls.append((model, messages, tools))
-                return responses.pop(0)
+                for delta in scripted_streams.pop(0):
+                    yield delta
 
         tool_param = types.SimpleNamespace(
             name="light.turn_on",
@@ -1318,15 +1364,6 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(called[0].tool_args, {"entity_id": "light.kitchen"})
         self.assertEqual(called[0].id, "call-1")
 
-    def test_format_tool_omits_missing_description(self) -> None:
-        tool = types.SimpleNamespace(
-            name="light.turn_on", description=None, parameters=object()
-        )
-        formatted = self.conv._format_tool(tool, None)
-        self.assertEqual(formatted["function"]["name"], "light.turn_on")
-        self.assertNotIn("description", formatted["function"])
-        self.assertNotIn("oneOf", formatted["function"]["parameters"])
-
     def test_control_feature_enabled(self) -> None:
         feature = sys.modules[
             "homeassistant.components.conversation"
@@ -1335,34 +1372,6 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
             self.conv.OMLXConversationEntity._attr_supported_features,
             feature.CONTROL,
         )
-
-    def test_malformed_responses_become_home_assistant_error(self) -> None:
-        error = sys.modules["homeassistant.exceptions"].HomeAssistantError
-        bad_responses = [
-            {},
-            {"choices": []},
-            {"choices": [{"message": None}]},
-            {"choices": [{"message": {"tool_calls": [{"function": "x"}]}}]},
-            {
-                "choices": [
-                    {
-                        "message": {
-                            "tool_calls": [
-                                {
-                                    "function": {
-                                        "name": "t",
-                                        "arguments": "not json",
-                                    }
-                                }
-                            ]
-                        }
-                    }
-                ]
-            },
-        ]
-        for response in bad_responses:
-            with self.subTest(response=response), self.assertRaises(error):
-                self.conv._assistant_content_from_response("agent", response)
 
     async def test_user_attachments_become_image_parts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1402,8 +1411,9 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
             def conversation_model(self):
                 return None
 
-            async def async_chat_completion(self, model, messages, tools):
+            async def async_chat_stream(self, model, messages, tools):
                 raise AssertionError("must not be called")
+                yield  # pragma: no cover
 
         chat_log = self._fake_chat_log([])
         ent = self._make_entity(FakeCoordinator())
@@ -1418,15 +1428,27 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
-    """Request shape and error mapping for coordinator.async_chat_completion."""
+    """Streaming request shape, tool assembly and error mapping."""
 
     def setUp(self) -> None:
         self.post_calls: list[tuple] = []
         self.mode = "ok"
-        self.payload: object = {"choices": [{"message": {"content": "hi"}}]}
+        self.lines: list[bytes] = []
         test_case = self
 
+        class FakeContent:
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                if test_case.lines:
+                    return test_case.lines.pop(0)
+                raise StopAsyncIteration
+
         class FakeResp:
+            def __init__(self) -> None:
+                self.content = FakeContent()
+
             async def __aenter__(self):
                 return self
 
@@ -1436,9 +1458,6 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
             def raise_for_status(self) -> None:
                 if test_case.mode == "401":
                     raise sys.modules["aiohttp"].ClientResponseError(status=401)
-
-            async def json(self, content_type=None):
-                return test_case.payload
 
         class FakeSession:
             def post(self_, url, **kwargs):
@@ -1463,27 +1482,56 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
         coord.verify_ssl = False
         return coord
 
-    async def test_post_payload_and_timeout(self) -> None:
+    async def test_stream_text_and_tool_assembly(self) -> None:
+        self.lines = [
+            b'data: {"choices":[{"delta":{"role":"assistant","content":"Hel"},"finish_reason":null}]}\n',
+            b'data: {"choices":[{"delta":{"content":"lo"},"finish_reason":null}]}\n',
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","function":{"name":"light.turn_on","arguments":"{\\"entity_id\\":"}}]},"finish_reason":null}]}\n',
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":" \\"light.kitchen\\"}"}}]},"finish_reason":"tool_calls"}]}\n',
+            b"data: [DONE]\n",
+        ]
         coord = self._make_coord()
-        out = await coord.async_chat_completion(
-            "m1", [{"role": "user", "content": "hi"}], [{"type": "function"}]
-        )
-        self.assertEqual(out["choices"][0]["message"]["content"], "hi")
+        deltas = [
+            delta
+            async for delta in coord.async_chat_stream(
+                "m1", [{"role": "user", "content": "hi"}], [{"type": "function"}]
+            )
+        ]
         url, kwargs = self.post_calls[-1]
         self.assertTrue(url.startswith("https://h:8443/v1/chat/completions"))
         self.assertIs(kwargs["ssl"], False)
         self.assertEqual(kwargs["timeout"].total, 120)
         self.assertEqual(kwargs["json"]["model"], "m1")
-        self.assertFalse(kwargs["json"]["stream"])
+        self.assertTrue(kwargs["json"]["stream"])
         self.assertIn("tools", kwargs["json"])
+        contents = [d.get("content") for d in deltas if d.get("content")]
+        self.assertEqual(contents, ["Hel", "lo"])
+        tool_calls = [tc for d in deltas for tc in d.get("tool_calls") or []]
+        self.assertEqual(len(tool_calls), 1)
+        self.assertEqual(tool_calls[0].id, "call-1")
+        self.assertEqual(tool_calls[0].tool_name, "light.turn_on")
+        self.assertEqual(tool_calls[0].tool_args, {"entity_id": "light.kitchen"})
 
-    async def test_auth_error_mapping(self) -> None:
+    async def test_stream_auth_error(self) -> None:
         coord = self._make_coord()
         self.mode = "401"
         error = sys.modules["homeassistant.exceptions"].HomeAssistantError
         with self.assertRaises(error) as ctx:
-            await coord.async_chat_completion("m1", [], [])
+            async for _ in coord.async_chat_stream("m1", [], []):
+                pass
         self.assertIn("Authentication failed", str(ctx.exception))
+
+    async def test_stream_invalid_tool_arguments(self) -> None:
+        self.lines = [
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"t","arguments":"not json"}}]},"finish_reason":"tool_calls"}]}\n',
+            b"data: [DONE]\n",
+        ]
+        coord = self._make_coord()
+        error = sys.modules["homeassistant.exceptions"].HomeAssistantError
+        with self.assertRaises(error) as ctx:
+            async for _ in coord.async_chat_stream("m1", [], []):
+                pass
+        self.assertIn("invalid tool call", str(ctx.exception))
 
     def test_conversation_model_preference(self) -> None:
         coord = coord_module.OMLXDataUpdateCoordinator.__new__(

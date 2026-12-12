@@ -390,6 +390,17 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         path="settings.idle_timeout.idle_timeout_seconds",
     ),
+    OMLXSensorEntityDescription(
+        key="ssd_cache_free",
+        name="SSD cache free",
+        icon="mdi:harddisk",
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIBIBYTES,
+        suggested_display_precision=2,
+        state_class=SensorStateClass.MEASUREMENT,
+        path="ssd_cache_free_bytes",
+    ),
 )
 
 # Token counters are scaled to millions for display (unit "M tokens").

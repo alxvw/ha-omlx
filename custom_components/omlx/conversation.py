@@ -26,7 +26,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.llm import ToolInput
 
 try:
     from homeassistant.helpers.llm import LLM_API_HOME_ASSISTANT
@@ -133,50 +132,6 @@ async def _messages_from_chat_log(chat_log: ChatLog) -> list[dict[str, Any]]:
     return messages
 
 
-def _assistant_content_from_response(
-    agent_id: str, response: dict[str, Any]
-) -> AssistantContent:
-    """Build assistant content (incl. tool calls) from a completions reply."""
-    try:
-        choice = response["choices"][0]["message"]
-        if not isinstance(choice, dict):
-            raise TypeError("message is not an object")
-    except (KeyError, IndexError, TypeError) as err:
-        raise HomeAssistantError(
-            "Unexpected response from the oMLX server"
-        ) from err
-
-    tool_calls: list[ToolInput] = []
-    for raw_call in choice.get("tool_calls") or []:
-        try:
-            function = raw_call["function"]
-            arguments = function.get("arguments") or "{}"
-            tool_args = (
-                arguments
-                if isinstance(arguments, dict)
-                else json.loads(arguments)
-            )
-            if not isinstance(tool_args, dict):
-                raise TypeError("tool arguments are not an object")
-            kwargs: dict[str, Any] = {
-                "tool_name": function["name"],
-                "tool_args": tool_args,
-            }
-            if raw_id := raw_call.get("id"):
-                kwargs["id"] = raw_id
-            tool_calls.append(ToolInput(**kwargs))
-        except (AttributeError, KeyError, TypeError, ValueError) as err:
-            raise HomeAssistantError(
-                "Model returned an invalid tool call"
-            ) from err
-
-    return AssistantContent(
-        agent_id=agent_id,
-        content=choice.get("content") or "",
-        tool_calls=tool_calls or None,
-    )
-
-
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
@@ -247,17 +202,14 @@ class OMLXConversationEntity(CoordinatorEntity, ConversationEntity):
         )
 
         for _ in range(MAX_TOOL_ITERATIONS):
-            response = await self.coordinator.async_chat_completion(
+            stream = self.coordinator.async_chat_stream(
                 model, await _messages_from_chat_log(chat_log), tools
             )
-            assistant_content = _assistant_content_from_response(
-                self.entity_id, response
-            )
-            async for _ in chat_log.async_add_assistant_content(
-                assistant_content
+            async for _ in chat_log.async_add_delta_content_stream(
+                self.entity_id, stream
             ):
                 pass
-            if not assistant_content.tool_calls:
+            if not chat_log.unresponded_tool_results:
                 break
 
         return conversation.async_get_result_from_chat_log(user_input, chat_log)
