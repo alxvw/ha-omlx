@@ -420,6 +420,9 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     content_delta = delta.get("content")
                     if isinstance(content_delta, str) and content_delta:
                         yield {"content": content_delta}
+                    reasoning_delta = delta.get("reasoning_content")
+                    if isinstance(reasoning_delta, str) and reasoning_delta:
+                        yield {"thinking_content": reasoning_delta}
                     for raw_call in delta.get("tool_calls") or []:
                         if not isinstance(raw_call, dict):
                             continue

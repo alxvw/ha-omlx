@@ -117,8 +117,9 @@ discovered model if none is loaded); set a specific model in the
 the dropdown value takes precedence once used).
 Tool calling uses Home Assistant's LLM API — expose
 entities in **Settings → Voice assistants → Expose entities** to let the
-agent control them. Image attachments are sent to the model. Requires
-Home Assistant 2025.9 or newer.
+agent control them. Image attachments are sent to the model. Reasoning
+output streams as thinking content. Requires Home Assistant 2025.9
+or newer.
 
 ## Readable values with graphs
 

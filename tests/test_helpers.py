@@ -1545,6 +1545,21 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
         contents = [d.get("content") for d in deltas if d.get("content")]
         self.assertEqual(contents, ["ok"])
 
+    async def test_stream_reasoning_content_passthrough(self) -> None:
+        self.lines = [
+            b'data: {"choices":[{"delta":{"reasoning_content":" thinking"},"finish_reason":null}]}\n',
+            b'data: {"choices":[{"delta":{"content":"Hi"},"finish_reason":"stop"}]}\n',
+            b"data: [DONE]\n",
+        ]
+        coord = self._make_coord()
+        deltas = [
+            delta
+            async for delta in coord.async_chat_stream("m1", [], [])
+        ]
+        self.assertEqual(
+            deltas, [{"thinking_content": " thinking"}, {"content": "Hi"}]
+        )
+
     async def test_stream_auth_error(self) -> None:
         coord = self._make_coord()
         self.mode = "401"
