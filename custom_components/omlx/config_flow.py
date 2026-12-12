@@ -84,6 +84,23 @@ def _entry_data(
     }
 
 
+def _suggested_data(entry: ConfigEntry) -> dict[str, Any]:
+    """Form suggestions from the stored entry (options chat model wins)."""
+    return _entry_data(
+        entry.data[CONF_HOST],
+        entry.data[CONF_PORT],
+        entry.data.get(CONF_API_KEY, ""),
+        bool(entry.data.get(CONF_USE_HTTPS, False)),
+        bool(entry.data.get(CONF_VERIFY_SSL, True)),
+        str(
+            entry.options.get(
+                CONF_CHAT_MODEL, entry.data.get(CONF_CHAT_MODEL, "")
+            )
+            or ""
+        ),
+    )
+
+
 async def _async_validate(
     hass: HomeAssistant,
     host: str,
@@ -163,19 +180,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="reconfigure_failed")
 
         errors: dict[str, str] = {}
-        suggested = _entry_data(
-            entry.data[CONF_HOST],
-            entry.data[CONF_PORT],
-            entry.data.get(CONF_API_KEY, ""),
-            bool(entry.data.get(CONF_USE_HTTPS, False)),
-            bool(entry.data.get(CONF_VERIFY_SSL, True)),
-            str(
-                entry.options.get(
-                    CONF_CHAT_MODEL, entry.data.get(CONF_CHAT_MODEL, "")
-                )
-                or ""
-            ),
-        )
+        suggested = _suggested_data(entry)
 
         # HA versions differ on the first call: older ones pass the entry
         # data as user_input, newer ones pass None. Only treat user_input
@@ -242,19 +247,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="reauth_failed")
 
         errors: dict[str, str] = {}
-        suggested = _entry_data(
-            entry.data[CONF_HOST],
-            entry.data[CONF_PORT],
-            entry.data.get(CONF_API_KEY, ""),
-            bool(entry.data.get(CONF_USE_HTTPS, False)),
-            bool(entry.data.get(CONF_VERIFY_SSL, True)),
-            str(
-                entry.options.get(
-                    CONF_CHAT_MODEL, entry.data.get(CONF_CHAT_MODEL, "")
-                )
-                or ""
-            ),
-        )
+        suggested = _suggested_data(entry)
 
         if user_input is not None:
             suggested = user_input
