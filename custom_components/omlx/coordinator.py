@@ -74,8 +74,7 @@ def parse_host_port(value: str) -> tuple[str, int | None]:
         return host, _parse_port(port)
     if value.count(":") == 1:
         host, _, port = value.partition(":")
-        if port.isdigit() and host:
-            return host, _parse_port(port)
+        return host, _parse_port(port)
     return value, None
 
 
