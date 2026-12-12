@@ -532,6 +532,8 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             now - self._device_info_fetched_at >= ALLTIME_REFRESH_INTERVAL
         )
         models_due = now - self._models_fetched_at >= MODELS_REFRESH_INTERVAL
+        usage_due = now - self._usage_fetched_at >= ALLTIME_REFRESH_INTERVAL
+        settings_due = now - self._settings_fetched_at >= ALLTIME_REFRESH_INTERVAL
 
         fetches: list[tuple[str, Any]] = [
             (
@@ -586,6 +588,37 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         self.port,
                         self.api_key,
                         MODELS_PATH,
+                        use_https=self.use_https,
+                        verify_ssl=self.verify_ssl,
+                    ),
+                )
+            )
+
+        if usage_due:
+            fetches.append(
+                (
+                    "usage",
+                    async_fetch_json(
+                        self.hass,
+                        self.host,
+                        self.port,
+                        self.api_key,
+                        USAGE_PATH,
+                        use_https=self.use_https,
+                        verify_ssl=self.verify_ssl,
+                    ),
+                )
+            )
+        if settings_due:
+            fetches.append(
+                (
+                    "settings",
+                    async_fetch_json(
+                        self.hass,
+                        self.host,
+                        self.port,
+                        self.api_key,
+                        SETTINGS_PATH,
                         use_https=self.use_https,
                         verify_ssl=self.verify_ssl,
                     ),
@@ -677,38 +710,26 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # Today's usage aggregates and read-only settings: same 5-minute
         # cadence as all-time stats; failures keep previous data.
-        if now - self._usage_fetched_at >= ALLTIME_REFRESH_INTERVAL:
-            try:
-                usage_payload = await async_fetch_json(
-                    self.hass,
-                    self.host,
-                    self.port,
-                    self.api_key,
-                    USAGE_PATH,
-                    use_https=self.use_https,
-                    verify_ssl=self.verify_ssl,
-                )
-            except (aiohttp.ClientError, TimeoutError, TypeError, ValueError) as err:
-                _LOGGER.debug("Usage fetch failed: %s", err)
+        if usage_due:
+            usage_result = by_label["usage"]
+            if isinstance(usage_result, BaseException):
+                if isinstance(usage_result, asyncio.CancelledError):
+                    raise usage_result
+                _LOGGER.debug("Usage fetch failed: %s", usage_result)
             else:
-                totals = usage_payload.get("totals")
+                totals = usage_result.get("totals")
                 if isinstance(totals, dict):
                     self._usage_today_data = totals
             self._usage_fetched_at = now
 
-        if now - self._settings_fetched_at >= ALLTIME_REFRESH_INTERVAL:
-            try:
-                self._settings_data = await async_fetch_json(
-                    self.hass,
-                    self.host,
-                    self.port,
-                    self.api_key,
-                    SETTINGS_PATH,
-                    use_https=self.use_https,
-                    verify_ssl=self.verify_ssl,
-                )
-            except (aiohttp.ClientError, TimeoutError, TypeError, ValueError) as err:
-                _LOGGER.debug("Settings fetch failed: %s", err)
+        if settings_due:
+            settings_result = by_label["settings"]
+            if isinstance(settings_result, BaseException):
+                if isinstance(settings_result, asyncio.CancelledError):
+                    raise settings_result
+                _LOGGER.debug("Settings fetch failed: %s", settings_result)
+            else:
+                self._settings_data = settings_result
             self._settings_fetched_at = now
 
         if self._consecutive_failures:

@@ -662,6 +662,20 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         await coord._async_update_data()
         self.assertEqual(self.calls, [("stats", "session")])
 
+    async def test_usage_settings_failure_keeps_previous(self) -> None:
+        coord = self._make_coordinator()
+        data = await coord._async_update_data()
+        self.assertEqual(data["usage_today"]["requests"], 3)
+        self.json_modes["usage"] = "conn"
+        self.json_modes["settings"] = "conn"
+        coord._usage_fetched_at = time.monotonic() - 301
+        coord._settings_fetched_at = time.monotonic() - 301
+        data = await coord._async_update_data()
+        self.assertEqual(data["usage_today"]["requests"], 3)
+        self.assertEqual(
+            data["settings"]["scheduler"]["max_concurrent_requests"], 4
+        )
+
     async def test_session_failure_grace_then_backoff(self) -> None:
         coord = self._make_coordinator()
         self.stats_modes["session"] = "conn"
