@@ -7,8 +7,10 @@ Home Assistant. Only stub the names coordinator.py touches at import time.
 
 from __future__ import annotations
 
+import base64
 import pathlib
 import sys
+import tempfile
 import time
 import types
 import unittest
@@ -172,6 +174,7 @@ def _install_stubs() -> None:
     @dataclass(frozen=True)
     class UserContent:
         content: str
+        attachments: list | None = None
 
     @dataclass(frozen=True)
     class AssistantContent:
@@ -500,7 +503,12 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         self.calls: list[tuple[str, str]] = []
         self.session_models: list = []
         self.stats_modes = {"session": "ok", "alltime": "ok"}
-        self.json_modes = {"device": "ok", "models": "ok"}
+        self.json_modes = {
+            "device": "ok",
+            "models": "ok",
+            "usage": "ok",
+            "settings": "ok",
+        }
         self._orig_stats = coord_module.async_fetch_stats
         self._orig_json = coord_module.async_fetch_json
         coord_module.async_fetch_stats = self._fake_stats
@@ -538,6 +546,12 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
                 "memory_gb": 16,
                 "owner_hash": "abc123",
             }
+        if path == "/admin/api/usage?range=today":
+            self._maybe_raise(self.json_modes["usage"])
+            return {"totals": {"requests": 3, "total_tokens": 45008437}}
+        if path == "/admin/api/global-settings":
+            self._maybe_raise(self.json_modes["settings"])
+            return {"scheduler": {"max_concurrent_requests": 4}}
         self._maybe_raise(self.json_modes["models"])
         return {"models": [1, 2, 3]}
 
@@ -557,6 +571,10 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         coord._device_info_fetched_at = float("-inf")
         coord._models_total = None
         coord._models_fetched_at = float("-inf")
+        coord._usage_today_data = None
+        coord._usage_fetched_at = float("-inf")
+        coord._settings_data = None
+        coord._settings_fetched_at = float("-inf")
         coord._idle_interval = 15
         coord._loaded_interval = 5
         coord._models_loaded = False
@@ -609,6 +627,10 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
             {"chip_name": "M6", "gpu_cores": 12, "memory_gb": 16},
         )
         self.assertEqual(data["models_total"], 3)
+        self.assertEqual(data["usage_today"]["requests"], 3)
+        self.assertEqual(
+            data["settings"]["scheduler"]["max_concurrent_requests"], 4
+        )
         self.assertEqual(
             sorted(self.calls),
             sorted(
@@ -617,6 +639,8 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
                     ("stats", "alltime"),
                     ("json", "/admin/api/device-info"),
                     ("json", "/admin/api/models"),
+                    ("json", "/admin/api/usage?range=today"),
+                    ("json", "/admin/api/global-settings"),
                 ]
             ),
         )
@@ -926,6 +950,17 @@ class SensorEntityTests(unittest.TestCase):
         )
         self.assertIsNone(ent.native_value)
         self.assertIsNone(ent.extra_state_attributes)
+
+    def test_usage_and_settings_sensors(self) -> None:
+        ent, _, _ = self._make(
+            "usage_total_tokens", {"usage_today": {"total_tokens": 45008437}}
+        )
+        self.assertEqual(ent.native_value, 45.008437)
+        ent, _, _ = self._make(
+            "settings_max_concurrent_requests",
+            {"settings": {"scheduler": {"max_concurrent_requests": 4}}},
+        )
+        self.assertEqual(ent.native_value, 4)
 
     def test_dedup_skips_unchanged_writes(self) -> None:
         ent, coord, writes = self._make("total_requests", {"total_requests": 5})
@@ -1328,6 +1363,39 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
         for response in bad_responses:
             with self.subTest(response=response), self.assertRaises(error):
                 self.conv._assistant_content_from_response("agent", response)
+
+    async def test_user_attachments_become_image_parts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "img.png"
+            path.write_bytes(b"\x89PNGdata")
+            sent = types.SimpleNamespace(mime_type="image/png", path=path)
+            missing = types.SimpleNamespace(
+                mime_type="image/png", path=path.with_name("nope.png")
+            )
+            chat_log = types.SimpleNamespace(
+                content=[
+                    self.content_types.UserContent(
+                        content="what is this?", attachments=[sent]
+                    ),
+                    self.content_types.UserContent(
+                        content="missing file", attachments=[missing]
+                    ),
+                    self.content_types.UserContent(content="plain"),
+                ]
+            )
+            messages = await self.conv._messages_from_chat_log(chat_log)
+        first = messages[0]["content"]
+        self.assertEqual(first[0], {"type": "text", "text": "what is this?"})
+        url = first[1]["image_url"]["url"]
+        self.assertTrue(url.startswith("data:image/png;base64,"))
+        self.assertEqual(
+            base64.b64decode(url.split(",", 1)[1]), b"\x89PNGdata"
+        )
+        self.assertEqual(
+            messages[1]["content"],
+            [{"type": "text", "text": "missing file"}],
+        )
+        self.assertEqual(messages[2], {"role": "user", "content": "plain"})
 
     async def test_no_model_available(self) -> None:
         class FakeCoordinator:

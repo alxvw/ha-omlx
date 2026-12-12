@@ -39,10 +39,12 @@ from .const import (
     MODELS_PATH,
     MODELS_REFRESH_INTERVAL,
     REQUEST_TIMEOUT,
+    SETTINGS_PATH,
     STATS_PATH,
     UNREACHABLE_GRACE_INTERVAL,
     UNREACHABLE_MAX_PROBE_INTERVAL,
     UNREACHABLE_PROBE_INTERVAL,
+    USAGE_PATH,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -218,6 +220,10 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._models_total: int | None = None
         self._model_ids: list[str] = []
         self._models_fetched_at = float("-inf")
+        self._usage_today_data: dict[str, Any] | None = None
+        self._usage_fetched_at = float("-inf")
+        self._settings_data: dict[str, Any] | None = None
+        self._settings_fetched_at = float("-inf")
         self._idle_interval = normalize_interval(
             entry.options.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL)
         )
@@ -569,6 +575,42 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._models_loaded = isinstance(models_list, list) and len(models_list) > 0
 
+        # Today's usage aggregates and read-only settings: same 5-minute
+        # cadence as all-time stats; failures keep previous data.
+        if now - self._usage_fetched_at >= ALLTIME_REFRESH_INTERVAL:
+            try:
+                usage_payload = await async_fetch_json(
+                    self.hass,
+                    self.host,
+                    self.port,
+                    self.api_key,
+                    USAGE_PATH,
+                    use_https=self.use_https,
+                    verify_ssl=self.verify_ssl,
+                )
+            except (aiohttp.ClientError, TimeoutError, TypeError, ValueError) as err:
+                _LOGGER.debug("Usage fetch failed: %s", err)
+            else:
+                totals = usage_payload.get("totals")
+                if isinstance(totals, dict):
+                    self._usage_today_data = totals
+            self._usage_fetched_at = now
+
+        if now - self._settings_fetched_at >= ALLTIME_REFRESH_INTERVAL:
+            try:
+                self._settings_data = await async_fetch_json(
+                    self.hass,
+                    self.host,
+                    self.port,
+                    self.api_key,
+                    SETTINGS_PATH,
+                    use_https=self.use_https,
+                    verify_ssl=self.verify_ssl,
+                )
+            except (aiohttp.ClientError, TimeoutError, TypeError, ValueError) as err:
+                _LOGGER.debug("Settings fetch failed: %s", err)
+            self._settings_fetched_at = now
+
         if self._consecutive_failures:
             self._reset_failure_state()
         self.update_interval = timedelta(seconds=self._current_interval())
@@ -576,4 +618,6 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data["alltime"] = self._alltime_data
         data["device_info"] = self._device_info_data
         data["models_total"] = self._models_total
+        data["usage_today"] = self._usage_today_data
+        data["settings"] = self._settings_data
         return data

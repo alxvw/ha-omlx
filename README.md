@@ -16,8 +16,8 @@ server (Dec 2026).
 
 ## Features
 
-- 36 sensors per server: session and all-time counters, speeds, memory,
-  cache, device info, and total discovered models.
+- 48 sensors per server: session and all-time counters, speeds, memory,
+  cache, device info, discovered models, today's usage, and settings.
 - Adjustable polling intervals: 15 s idle / 5 s with a model loaded.
 - Human-readable values that still graph (see below).
 - Reconfigure and re-authentication flows built in.
@@ -66,7 +66,7 @@ they increase recorder/database load from frequently changing counters
 
 ## Entities
 
-One device per configured server, with 36 sensors:
+One device per configured server, with 48 sensors:
 
 - Current **session** (counters reset when the oMLX process restarts): total
   tokens served, requests, prompt/completion/cached tokens, cache efficiency,
@@ -82,7 +82,9 @@ One device per configured server, with 36 sensors:
 
 Device-info sensors (chip, GPU cores, total memory) are fetched once;
 the discovered-models count refreshes hourly (the models endpoint returns
-a large payload and the set changes rarely).
+a large payload and the set changes rarely). Today's usage sensors and
+read-only settings sensors (max concurrent requests, max context window,
+idle timeout) refresh every 5 minutes alongside the all-time stats.
 
 If a poll fails, entities go unavailable and recover on the next successful
 poll.
@@ -113,7 +115,7 @@ discovered model if none is loaded); set a specific model in the
 the dropdown value takes precedence once used).
 Tool calling uses Home Assistant's LLM API — expose
 entities in **Settings → Voice assistants → Expose entities** to let the
-agent control them. Attachments are not sent to the model. Requires
+agent control them. Image attachments are sent to the model. Requires
 Home Assistant 2025.9 or newer.
 
 ## Readable values with graphs

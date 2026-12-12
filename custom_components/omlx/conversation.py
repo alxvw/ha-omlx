@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import json
 from typing import Any, Literal
 
@@ -66,7 +68,7 @@ def _format_tool(tool, custom_serializer) -> dict[str, Any]:
     return {"type": "function", "function": function}
 
 
-def _messages_from_chat_log(chat_log: ChatLog) -> list[dict[str, Any]]:
+async def _messages_from_chat_log(chat_log: ChatLog) -> list[dict[str, Any]]:
     """Convert chat-log content to OpenAI chat-completions messages."""
     messages: list[dict[str, Any]] = []
     for content in chat_log.content:
@@ -97,7 +99,35 @@ def _messages_from_chat_log(chat_log: ChatLog) -> list[dict[str, Any]]:
                 ]
             messages.append(message)
         elif isinstance(content, UserContent):
-            messages.append({"role": "user", "content": content.content})
+            if content.attachments:
+                parts: list[dict[str, Any]] = []
+                if content.content:
+                    parts.append({"type": "text", "text": content.content})
+                for attachment in content.attachments:
+                    if not attachment.mime_type.startswith("image/"):
+                        continue
+                    try:
+                        data = await asyncio.to_thread(
+                            attachment.path.read_bytes
+                        )
+                    except OSError:
+                        continue
+                    parts.append(
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": (
+                                    f"data:{attachment.mime_type};base64,"
+                                    f"{base64.b64encode(data).decode()}"
+                                )
+                            },
+                        }
+                    )
+                messages.append(
+                    {"role": "user", "content": parts or content.content}
+                )
+            else:
+                messages.append({"role": "user", "content": content.content})
         elif isinstance(content, SystemContent):
             messages.append({"role": "system", "content": content.content})
     return messages
@@ -218,7 +248,7 @@ class OMLXConversationEntity(CoordinatorEntity, ConversationEntity):
 
         for _ in range(MAX_TOOL_ITERATIONS):
             response = await self.coordinator.async_chat_completion(
-                model, _messages_from_chat_log(chat_log), tools
+                model, await _messages_from_chat_log(chat_log), tools
             )
             assistant_content = _assistant_content_from_response(
                 self.entity_id, response

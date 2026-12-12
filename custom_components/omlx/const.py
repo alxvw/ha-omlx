@@ -23,6 +23,8 @@ STEP_UPDATE_INTERVAL = 1
 STATS_PATH = "/admin/api/stats"
 DEVICE_INFO_PATH = "/admin/api/device-info"
 MODELS_PATH = "/admin/api/models"
+USAGE_PATH = "/admin/api/usage?range=today"
+SETTINGS_PATH = "/admin/api/global-settings"
 REQUEST_TIMEOUT = 10
 # Admin actions (e.g. model reload) can legitimately take longer than a stats read.
 ACTION_TIMEOUT = 30
