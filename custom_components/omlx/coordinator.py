@@ -334,34 +334,35 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._alltime_fetched_at = float("-inf")
         self._models_fetched_at = float("-inf")
 
+    def _loaded_model_ids(self) -> list[str]:
+        """Ids of loaded models from the latest stats payload, in order."""
+        data = self.data or {}
+        active = data.get("active_models")
+        models = active.get("models") if isinstance(active, dict) else None
+        if not isinstance(models, list):
+            return []
+        return [
+            model_id
+            for model in models
+            if isinstance(model, dict)
+            and isinstance(model_id := model.get("id"), str)
+            and model_id
+        ]
+
     def conversation_model(self) -> str | None:
         """Chat model id: configured model, else first loaded/discovered."""
         if self.chat_model:
             return self.chat_model
-        data = self.data or {}
-        active = data.get("active_models")
-        models = active.get("models") if isinstance(active, dict) else None
-        if isinstance(models, list):
-            for model in models:
-                model_id = model.get("id") if isinstance(model, dict) else None
-                if isinstance(model_id, str) and model_id:
-                    return model_id
+        loaded = self._loaded_model_ids()
+        if loaded:
+            return loaded[0]
         return self._model_ids[0] if self._model_ids else None
 
     def chat_model_options(self) -> list[str]:
         """Dropdown options for chat model: auto, loaded models, discovered."""
         options = ["auto"]
         seen = {"auto"}
-        data = self.data or {}
-        active = data.get("active_models")
-        models = active.get("models") if isinstance(active, dict) else None
-        if isinstance(models, list):
-            for model in models:
-                model_id = model.get("id") if isinstance(model, dict) else None
-                if isinstance(model_id, str) and model_id and model_id not in seen:
-                    seen.add(model_id)
-                    options.append(model_id)
-        for model_id in self._model_ids:
+        for model_id in (*self._loaded_model_ids(), *self._model_ids):
             if model_id not in seen:
                 seen.add(model_id)
                 options.append(model_id)
