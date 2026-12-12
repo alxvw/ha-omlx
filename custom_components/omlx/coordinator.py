@@ -413,8 +413,9 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         continue
                     choice = choices[0]
                     delta = choice.get("delta") or {}
-                    if delta.get("content"):
-                        yield {"content": delta["content"]}
+                    content_delta = delta.get("content")
+                    if isinstance(content_delta, str) and content_delta:
+                        yield {"content": content_delta}
                     for raw_call in delta.get("tool_calls") or []:
                         fragment = fragments.setdefault(
                             raw_call.get("index", 0),

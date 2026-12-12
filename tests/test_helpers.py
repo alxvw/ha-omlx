@@ -1512,6 +1512,19 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tool_calls[0].tool_name, "light.turn_on")
         self.assertEqual(tool_calls[0].tool_args, {"entity_id": "light.kitchen"})
 
+    async def test_stream_ignores_non_string_content(self) -> None:
+        self.lines = [
+            b'data: {"choices":[{"delta":{"content":[{"type":"text","text":"hi"}]},"finish_reason":null}]}\n',
+            b'data: {"choices":[{"delta":{"content":"real"},"finish_reason":"stop"}]}\n',
+            b"data: [DONE]\n",
+        ]
+        coord = self._make_coord()
+        deltas = [
+            delta
+            async for delta in coord.async_chat_stream("m1", [], [])
+        ]
+        self.assertEqual(deltas, [{"content": "real"}])
+
     async def test_stream_auth_error(self) -> None:
         coord = self._make_coord()
         self.mode = "401"
