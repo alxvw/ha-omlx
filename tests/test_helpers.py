@@ -1772,6 +1772,20 @@ class FetchJsonTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kwargs["headers"], {})
         self.assertNotIn("ssl", kwargs)
 
+    async def test_ssl_kwarg_matrix(self) -> None:
+        # Remaining (use_https, verify_ssl) combos: verification must stay
+        # at the aiohttp default (no ssl kwarg) in both cases.
+        for use_https, verify_ssl in [(True, True), (False, False)]:
+            with self.subTest(use_https=use_https, verify_ssl=verify_ssl):
+                conn = coord_module._Connection(
+                    "h", 8000, "", use_https, verify_ssl, ""
+                )
+                await coord_module.async_fetch_json(object(), conn, "/x")
+                url, kwargs = self.get_calls[-1]
+                self.assertNotIn("ssl", kwargs)
+                scheme = "https" if use_https else "http"
+                self.assertTrue(url.startswith(f"{scheme}://"))
+
     async def test_non_dict_payload_raises_type_error(self) -> None:
         self.payload = [1, 2]
         conn = coord_module._Connection("h", 8000, "", False, True, "")
