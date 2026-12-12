@@ -514,6 +514,18 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._record_failure()
         raise UpdateFailed(f"Error fetching oMLX stats: {err}") from err
 
+    def _fetch_failed(self, label: str, result: Any) -> bool:
+        """Log a swallowed endpoint failure; True when result is an exception.
+
+        Cancellation always propagates; other failures keep stale data.
+        """
+        if not isinstance(result, BaseException):
+            return False
+        if isinstance(result, asyncio.CancelledError):
+            raise result
+        _LOGGER.debug("%s fetch failed: %s", label, result)
+        return True
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch the latest stats.
 
@@ -623,22 +635,14 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if device_due:
             device_result = by_label["device"]
-            if isinstance(device_result, BaseException):
-                if isinstance(device_result, asyncio.CancelledError):
-                    raise device_result
-                _LOGGER.debug("Device info fetch failed: %s", device_result)
-            else:
+            if not self._fetch_failed("Device info", device_result):
                 device_result.pop("owner_hash", None)
                 self._device_info_data = device_result
             self._device_info_fetched_at = now
 
         if models_due:
             models_result = by_label["models"]
-            if isinstance(models_result, BaseException):
-                if isinstance(models_result, asyncio.CancelledError):
-                    raise models_result
-                _LOGGER.debug("Models fetch failed: %s", models_result)
-            else:
+            if not self._fetch_failed("Models", models_result):
                 models = models_result.get("models")
                 if isinstance(models, list):
                     self._model_ids = [
@@ -677,11 +681,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # cadence as all-time stats; failures keep previous data.
         if usage_due:
             usage_result = by_label["usage"]
-            if isinstance(usage_result, BaseException):
-                if isinstance(usage_result, asyncio.CancelledError):
-                    raise usage_result
-                _LOGGER.debug("Usage fetch failed: %s", usage_result)
-            else:
+            if not self._fetch_failed("Usage", usage_result):
                 totals = usage_result.get("totals")
                 if isinstance(totals, dict):
                     self._usage_today_data = totals
@@ -689,11 +689,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if settings_due:
             settings_result = by_label["settings"]
-            if isinstance(settings_result, BaseException):
-                if isinstance(settings_result, asyncio.CancelledError):
-                    raise settings_result
-                _LOGGER.debug("Settings fetch failed: %s", settings_result)
-            else:
+            if not self._fetch_failed("Settings", settings_result):
                 self._settings_data = settings_result
             self._settings_fetched_at = now
 
