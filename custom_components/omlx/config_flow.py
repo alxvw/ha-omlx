@@ -127,6 +127,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        """Handle the initial setup form."""
         errors: dict[str, str] = {}
 
         if user_input is not None:
@@ -158,6 +159,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        """Handle reconfiguration of an existing entry."""
         entry = self._get_entry()
         if entry is None:
             return self.async_abort(reason="reconfigure_failed")

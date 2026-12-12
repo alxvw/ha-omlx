@@ -40,6 +40,7 @@ class OMLXChatModelSelect(CoordinatorEntity, SelectEntity):
     def __init__(
         self, coordinator: OMLXDataUpdateCoordinator, entry: ConfigEntry
     ) -> None:
+        """Initialize the select entity."""
         super().__init__(coordinator)
         self.entity_description = CHAT_MODEL
         self._entry = entry

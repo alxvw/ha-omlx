@@ -108,12 +108,12 @@ class _Connection(NamedTuple):
 
 
 def _auth_headers(api_key: str) -> dict[str, str]:
-    """Authorization header for the main API key (empty when auth is off)."""
+    """Return the Authorization header for the main API key (empty when auth is off)."""
     return {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
 
 def _ssl_kwargs(use_https: bool, verify_ssl: bool) -> dict[str, Any]:
-    """aiohttp kwargs disabling verification only for opted-out HTTPS."""
+    """Return aiohttp kwargs disabling verification only for opted-out HTTPS."""
     return {"ssl": False} if use_https and not verify_ssl else {}
 
 
@@ -293,6 +293,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Poll oMLX stats and keep entities in sync."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        """Initialize the coordinator for a config entry."""
         # Normalize at startup so entries stored by older versions with a
         # pasted "host:port" or bracketed IPv6 host still connect.
         self.host: str = parse_host_port(entry.data[CONF_HOST])[0]

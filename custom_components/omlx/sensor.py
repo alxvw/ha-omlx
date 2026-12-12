@@ -476,6 +476,7 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
         entry: ConfigEntry,
         description: OMLXSensorEntityDescription,
     ) -> None:
+        """Initialize the sensor entity."""
         super().__init__(coordinator)
         self.entity_description = description
         self._attr_unique_id = f"{entry.entry_id}_{description.key}"

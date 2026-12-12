@@ -174,6 +174,7 @@ class OMLXConversationEntity(CoordinatorEntity, ConversationEntity):
     def __init__(
         self, coordinator: OMLXDataUpdateCoordinator, entry: ConfigEntry
     ) -> None:
+        """Initialize the conversation entity."""
         super().__init__(coordinator)
         self._config_entry = entry
         self._attr_unique_id = f"{entry.entry_id}_conversation"
@@ -181,6 +182,7 @@ class OMLXConversationEntity(CoordinatorEntity, ConversationEntity):
 
     @property
     def supported_languages(self) -> list[str] | Literal["*"]:
+        """Return the languages this agent supports."""
         return "*"
 
     async def async_added_to_hass(self) -> None:

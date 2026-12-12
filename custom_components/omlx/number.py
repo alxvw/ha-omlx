@@ -82,6 +82,7 @@ class OMLXUpdateIntervalNumber(CoordinatorEntity, NumberEntity):
         entry: ConfigEntry,
         description: OMLXNumberEntityDescription,
     ) -> None:
+        """Initialize the number entity."""
         super().__init__(coordinator)
         self.entity_description = description
         self._entry = entry
