@@ -755,6 +755,7 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         data = await coord._async_update_data()
         self.assertEqual(data["total_prefilling_requests"], 2)
         self.assertEqual(data["total_generating_requests"], 4)
+        self.assertEqual(data["loaded_models_count"], 3)
 
     async def test_alltime_stale_fallback(self) -> None:
         coord = self._make_coordinator()
@@ -1041,6 +1042,10 @@ class SensorEntityTests(unittest.TestCase):
             "total_prefilling_requests", {"total_prefilling_requests": 3}
         )
         self.assertEqual(ent.native_value, 3)
+        ent, _, _ = self._make(
+            "loaded_models", {"loaded_models_count": 2}
+        )
+        self.assertEqual(ent.native_value, 2)
 
     def test_dedup_skips_unchanged_writes(self) -> None:
         ent, coord, writes = self._make("total_requests", {"total_requests": 5})

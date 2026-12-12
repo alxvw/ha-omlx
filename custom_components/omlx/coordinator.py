@@ -657,17 +657,19 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._models_loaded = False
         if isinstance(models_list, list):
-            prefilling = generating = 0
+            loaded_models = prefilling = generating = 0
             for model in models_list:
                 if not isinstance(model, dict):
                     continue
-                self._models_loaded = True
+                loaded_models += 1
                 phase_list = model.get("prefilling")
                 if isinstance(phase_list, list):
                     prefilling += len(phase_list)
                 phase_list = model.get("generating")
                 if isinstance(phase_list, list):
                     generating += len(phase_list)
+            self._models_loaded = loaded_models > 0
+            data["loaded_models_count"] = loaded_models
             data["total_prefilling_requests"] = prefilling
             data["total_generating_requests"] = generating
 

@@ -32,7 +32,6 @@ class OMLXSensorEntityDescription(SensorEntityDescription):
     """Sensor description carrying the dotted path into the stats payload."""
 
     path: str
-    list_count: bool = False
 
 
 SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
@@ -158,8 +157,7 @@ SENSORS: tuple[OMLXSensorEntityDescription, ...] = (
         name="Loaded models",
         icon="mdi:cube-outline",
         state_class=SensorStateClass.MEASUREMENT,
-        list_count=True,
-        path="active_models.models",
+        path="loaded_models_count",
     ),
     OMLXSensorEntityDescription(
         key="memory_pressure_current",
@@ -517,8 +515,6 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
     def native_value(self) -> Any:
         """Return the value at this sensor's path."""
         value = value_at(self.coordinator.data or {}, self.entity_description.path)
-        if self.entity_description.list_count:
-            return len(value) if isinstance(value, list) else None
         # HA rejects non-finite numeric states; treat them as unknown.
         if isinstance(value, float) and not math.isfinite(value):
             return None
