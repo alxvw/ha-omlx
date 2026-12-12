@@ -233,6 +233,39 @@ def _tool_inputs(fragments: dict[int, dict[str, Any]]) -> list[ToolInput]:
     return tool_inputs
 
 
+def _accumulate_tool_fragments(
+    fragments: dict[int, dict[str, Any]], raw_calls: Any
+) -> None:
+    """Merge one delta's tool-call fragments into the accumulator."""
+    if not isinstance(raw_calls, list):
+        return
+    for raw_call in raw_calls:
+        if not isinstance(raw_call, dict):
+            continue
+        raw_index = raw_call.get("index", 0)
+        index = (
+            raw_index
+            if isinstance(raw_index, int) and not isinstance(raw_index, bool)
+            else 0
+        )
+        fragment = fragments.setdefault(
+            index,
+            {"id": None, "name": "", "arguments": ""},
+        )
+        raw_id = raw_call.get("id")
+        if isinstance(raw_id, str) and raw_id:
+            fragment["id"] = raw_id
+        function = raw_call.get("function")
+        if not isinstance(function, dict):
+            function = {}
+        name_part = function.get("name")
+        if isinstance(name_part, str):
+            fragment["name"] += name_part
+        args_part = function.get("arguments")
+        if isinstance(args_part, str):
+            fragment["arguments"] += args_part
+
+
 def _request_error_message(err: BaseException, failure_prefix: str) -> str:
     """Map a request failure to the user-facing HomeAssistantError text."""
     if isinstance(err, aiohttp.ClientResponseError):
@@ -442,35 +475,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     reasoning_delta = delta.get("reasoning_content")
                     if isinstance(reasoning_delta, str) and reasoning_delta:
                         yield {"thinking_content": reasoning_delta}
-                    raw_calls = delta.get("tool_calls")
-                    if not isinstance(raw_calls, list):
-                        raw_calls = []
-                    for raw_call in raw_calls:
-                        if not isinstance(raw_call, dict):
-                            continue
-                        raw_index = raw_call.get("index", 0)
-                        index = (
-                            raw_index
-                            if isinstance(raw_index, int)
-                            and not isinstance(raw_index, bool)
-                            else 0
-                        )
-                        fragment = fragments.setdefault(
-                            index,
-                            {"id": None, "name": "", "arguments": ""},
-                        )
-                        raw_id = raw_call.get("id")
-                        if isinstance(raw_id, str) and raw_id:
-                            fragment["id"] = raw_id
-                        function = raw_call.get("function")
-                        if not isinstance(function, dict):
-                            function = {}
-                        name_part = function.get("name")
-                        if isinstance(name_part, str):
-                            fragment["name"] += name_part
-                        args_part = function.get("arguments")
-                        if isinstance(args_part, str):
-                            fragment["arguments"] += args_part
+                    _accumulate_tool_fragments(fragments, delta.get("tool_calls"))
                     if choice.get("finish_reason") == "tool_calls" and fragments:
                         yield {"tool_calls": _tool_inputs(fragments)}
                         fragments.clear()
