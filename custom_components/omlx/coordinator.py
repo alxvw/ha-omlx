@@ -93,6 +93,16 @@ def base_url(host: str, port: int, use_https: bool = False) -> str:
     return f"{scheme}://{netloc}:{port}"
 
 
+def _auth_headers(api_key: str) -> dict[str, str]:
+    """Authorization header for the main API key (empty when auth is off)."""
+    return {"Authorization": f"Bearer {api_key}"} if api_key else {}
+
+
+def _ssl_kwargs(use_https: bool, verify_ssl: bool) -> dict[str, Any]:
+    """aiohttp kwargs disabling verification only for opted-out HTTPS."""
+    return {"ssl": False} if use_https and not verify_ssl else {}
+
+
 async def async_fetch_json(
     hass: HomeAssistant,
     host: str,
@@ -104,9 +114,9 @@ async def async_fetch_json(
 ) -> dict[str, Any]:
     """GET a JSON object from an oMLX admin endpoint."""
     url = f"{base_url(host, port, use_https)}{path}"
-    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    headers = _auth_headers(api_key)
     session = async_get_clientsession(hass)
-    ssl_kwargs = {"ssl": False} if use_https and not verify_ssl else {}
+    ssl_kwargs = _ssl_kwargs(use_https, verify_ssl)
 
     async with session.get(
         url,
@@ -316,9 +326,9 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_post(self, action_path: str) -> None:
         """POST to an admin action endpoint, raising HomeAssistantError."""
         url = f"{base_url(self.host, self.port, self.use_https)}{action_path}"
-        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        headers = _auth_headers(self.api_key)
         session = async_get_clientsession(self.hass)
-        ssl_kwargs = {"ssl": False} if self.use_https and not self.verify_ssl else {}
+        ssl_kwargs = _ssl_kwargs(self.use_https, self.verify_ssl)
         try:
             async with session.post(
                 url,
@@ -385,7 +395,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         as HA ToolInput objects, when the model finishes its turn.
         """
         url = f"{base_url(self.host, self.port, self.use_https)}/v1/chat/completions"
-        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        headers = _auth_headers(self.api_key)
         payload: dict[str, Any] = {
             "model": model,
             "messages": messages,
@@ -394,7 +404,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if tools:
             payload["tools"] = tools
         session = async_get_clientsession(self.hass)
-        ssl_kwargs = {"ssl": False} if self.use_https and not self.verify_ssl else {}
+        ssl_kwargs = _ssl_kwargs(self.use_https, self.verify_ssl)
         try:
             async with session.post(
                 url,
