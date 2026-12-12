@@ -1267,6 +1267,16 @@ class AsyncPostTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(coord._alltime_fetched_at, float("-inf"))
         self.assertNotEqual(coord._models_fetched_at, float("-inf"))
 
+    async def test_post_http_500_error(self) -> None:
+        coord = self._make_coord(use_https=False)
+        self.mode = "500"
+        error = sys.modules["homeassistant.exceptions"].HomeAssistantError
+        with self.assertRaises(error) as ctx:
+            await coord.async_post("/admin/api/reload")
+        self.assertIn("oMLX action failed (HTTP 500)", str(ctx.exception))
+        self.assertNotEqual(coord._alltime_fetched_at, float("-inf"))
+        self.assertNotEqual(coord._models_fetched_at, float("-inf"))
+
     async def test_post_connection_error(self) -> None:
         coord = self._make_coord(use_https=False)
         self.mode = "conn"
@@ -1542,6 +1552,8 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
             def raise_for_status(self) -> None:
                 if test_case.mode == "401":
                     raise sys.modules["aiohttp"].ClientResponseError(status=401)
+                if test_case.mode == "500":
+                    raise sys.modules["aiohttp"].ClientResponseError(status=500)
 
         class FakeSession:
             def post(self_, url, **kwargs):
@@ -1656,6 +1668,15 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
             async for _ in coord.async_chat_stream("m1", [], []):
                 pass
         self.assertIn("Authentication failed", str(ctx.exception))
+
+    async def test_stream_http_500_error(self) -> None:
+        coord = self._make_coord()
+        self.mode = "500"
+        error = sys.modules["homeassistant.exceptions"].HomeAssistantError
+        with self.assertRaises(error) as ctx:
+            async for _ in coord.async_chat_stream("m1", [], []):
+                pass
+        self.assertIn("oMLX chat failed (HTTP 500)", str(ctx.exception))
 
     async def test_stream_invalid_tool_arguments(self) -> None:
         self.lines = [
