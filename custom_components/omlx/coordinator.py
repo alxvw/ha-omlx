@@ -221,6 +221,15 @@ def _tool_inputs(fragments: dict[int, dict[str, Any]]) -> list[ToolInput]:
     return tool_inputs
 
 
+def _request_error_message(err: BaseException, failure_prefix: str) -> str:
+    """Map a request failure to the user-facing HomeAssistantError text."""
+    if isinstance(err, aiohttp.ClientResponseError):
+        if err.status in (401, 403):
+            return "Authentication failed; check the oMLX API key"
+        return f"{failure_prefix} (HTTP {err.status})"
+    return "Could not reach the oMLX server"
+
+
 class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Poll oMLX stats and keep entities in sync."""
 
@@ -318,16 +327,10 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 **ssl_kwargs,
             ) as response:
                 response.raise_for_status()
-        except aiohttp.ClientResponseError as err:
-            if err.status in (401, 403):
-                raise HomeAssistantError(
-                    "Authentication failed; check the oMLX API key"
-                ) from err
-            raise HomeAssistantError(
-                f"oMLX action failed (HTTP {err.status})"
-            ) from err
         except (aiohttp.ClientError, TimeoutError) as err:
-            raise HomeAssistantError("Could not reach the oMLX server") from err
+            raise HomeAssistantError(
+                _request_error_message(err, "oMLX action failed")
+            ) from err
 
         # Actions change throttled data (cleared counters, rescanned
         # models); force those endpoints to refetch on the next refresh.
@@ -461,16 +464,10 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         fragments.clear()
                 if fragments:
                     yield {"tool_calls": _tool_inputs(fragments)}
-        except aiohttp.ClientResponseError as err:
-            if err.status in (401, 403):
-                raise HomeAssistantError(
-                    "Authentication failed; check the oMLX API key"
-                ) from err
-            raise HomeAssistantError(
-                f"oMLX chat failed (HTTP {err.status})"
-            ) from err
         except (aiohttp.ClientError, TimeoutError) as err:
-            raise HomeAssistantError("Could not reach the oMLX server") from err
+            raise HomeAssistantError(
+                _request_error_message(err, "oMLX chat failed")
+            ) from err
 
     def _record_failure(self) -> None:
         """Back off the poll interval after a failed fetch.
