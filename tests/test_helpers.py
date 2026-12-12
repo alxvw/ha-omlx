@@ -535,6 +535,8 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         aiohttp = sys.modules["aiohttp"]
         if mode == "401":
             raise aiohttp.ClientResponseError(status=401)
+        if mode == "403":
+            raise aiohttp.ClientResponseError(status=403)
         if mode == "conn":
             raise aiohttp.ClientConnectionError("down")
         if mode == "cancel":
@@ -778,6 +780,13 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(auth_failed):
             await coord._async_update_data()
 
+    async def test_alltime_auth_failure_raises_403(self) -> None:
+        auth_failed = sys.modules["homeassistant.exceptions"].ConfigEntryAuthFailed
+        coord = self._make_coordinator()
+        self.stats_modes["alltime"] = "403"
+        with self.assertRaises(auth_failed):
+            await coord._async_update_data()
+
     async def test_alltime_first_fetch_failure_fails_update(self) -> None:
         coord = self._make_coordinator()
         self.stats_modes["alltime"] = "conn"
@@ -789,6 +798,14 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         auth_failed = sys.modules["homeassistant.exceptions"].ConfigEntryAuthFailed
         coord = self._make_coordinator()
         self.stats_modes["session"] = "401"
+        with self.assertRaises(auth_failed):
+            await coord._async_update_data()
+        self.assertEqual(coord._consecutive_failures, 0)
+
+    async def test_auth_failure_mapping_403(self) -> None:
+        auth_failed = sys.modules["homeassistant.exceptions"].ConfigEntryAuthFailed
+        coord = self._make_coordinator()
+        self.stats_modes["session"] = "403"
         with self.assertRaises(auth_failed):
             await coord._async_update_data()
         self.assertEqual(coord._consecutive_failures, 0)
@@ -1038,6 +1055,30 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result["errors"], {"base": "invalid_auth"})
 
+    async def test_user_step_403_is_invalid_auth(self) -> None:
+        self.fetch_error = sys.modules["aiohttp"].ClientResponseError(status=403)
+        flow = self._make_flow()
+        result = await flow.async_step_user(
+            {"host": "h", "port": 8000, "api_key": "bad"}
+        )
+        self.assertEqual(result["errors"], {"base": "invalid_auth"})
+
+    async def test_user_step_http_500_is_cannot_connect(self) -> None:
+        self.fetch_error = sys.modules["aiohttp"].ClientResponseError(status=500)
+        flow = self._make_flow()
+        result = await flow.async_step_user(
+            {"host": "h", "port": 8000, "api_key": "k"}
+        )
+        self.assertEqual(result["errors"], {"base": "cannot_connect"})
+
+    async def test_user_step_connection_error_is_cannot_connect(self) -> None:
+        self.fetch_error = sys.modules["aiohttp"].ClientConnectionError("down")
+        flow = self._make_flow()
+        result = await flow.async_step_user(
+            {"host": "h", "port": 8000, "api_key": "k"}
+        )
+        self.assertEqual(result["errors"], {"base": "cannot_connect"})
+
     async def test_reconfigure_old_ha_first_call_shows_form(self) -> None:
         flow = self._make_flow()
         result = await flow.async_step_reconfigure(dict(self.entry_data))
@@ -1074,6 +1115,33 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["type"], "update_abort")
         self.assertEqual(result["data"]["api_key"], "new")
         self.assertTrue(result["data"]["verify_ssl"])
+
+    async def test_reauth_confirm_invalid_auth_shows_errors(self) -> None:
+        self.fetch_error = sys.modules["aiohttp"].ClientResponseError(status=401)
+        flow = self._make_flow()
+        result = await flow.async_step_reauth_confirm(
+            {"host": "192.168.1.70", "port": 8000, "api_key": "bad"}
+        )
+        self.assertEqual(result["type"], "form")
+        self.assertEqual(result["step_id"], "reauth_confirm")
+        self.assertEqual(result["errors"], {"base": "invalid_auth"})
+
+    async def test_reauth_confirm_already_configured_aborts(self) -> None:
+        self.hass.config_entries.async_entry_for_domain_unique_id = (
+            lambda domain, uid: types.SimpleNamespace(entry_id="other")
+        )
+        flow = self._make_flow()
+        result = await flow.async_step_reauth_confirm(
+            {"host": "192.168.1.70", "port": 8000, "api_key": "new"}
+        )
+        self.assertEqual(result["type"], "abort")
+        self.assertEqual(result["reason"], "already_configured")
+
+    async def test_reauth_confirm_missing_entry_aborts(self) -> None:
+        flow = self._make_flow(entry_id="missing")
+        result = await flow.async_step_reauth_confirm()
+        self.assertEqual(result["type"], "abort")
+        self.assertEqual(result["reason"], "reauth_failed")
 
 
 class SensorEntityTests(unittest.TestCase):
