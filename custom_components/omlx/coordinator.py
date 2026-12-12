@@ -540,6 +540,107 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         _LOGGER.debug("%s fetch failed: %s", label, result)
         return True
 
+    def _store_alltime(self, result: Any, now: float) -> None:
+        """Store fresh all-time stats, keeping previous data on failure."""
+        if isinstance(result, BaseException):
+            if isinstance(result, asyncio.CancelledError):
+                raise result
+            if isinstance(result, aiohttp.ClientResponseError) and (
+                result.status in (401, 403)
+            ):
+                raise ConfigEntryAuthFailed(
+                    "Authentication failed; check the oMLX API key"
+                ) from result
+            if self._alltime_data is None:
+                self._record_failure()
+                raise UpdateFailed(
+                    f"Error fetching oMLX stats: {result}"
+                ) from result
+            _LOGGER.debug(
+                "All-time stats refresh failed, keeping previous data: %s",
+                result,
+            )
+        else:
+            self._alltime_data = result
+        self._alltime_fetched_at = now
+
+    def _store_device_info(self, result: Any, now: float) -> None:
+        """Cache device info once fetched, stripping the owner hash."""
+        if not self._fetch_failed("Device info", result):
+            result.pop("owner_hash", None)
+            self._device_info_data = result
+        self._device_info_fetched_at = now
+
+    def _store_models(self, result: Any, now: float) -> None:
+        """Refresh the discovered-model count and id list from a payload."""
+        if not self._fetch_failed("Models", result):
+            models = result.get("models")
+            if isinstance(models, list):
+                self._model_ids = [
+                    model["id"]
+                    for model in models
+                    if isinstance(model, dict)
+                    and isinstance(model.get("id"), str)
+                    and model["id"]
+                ]
+                self._models_total = len(self._model_ids)
+        self._models_fetched_at = now
+
+    def _derive_loaded_and_phases(self, data: dict[str, Any]) -> None:
+        """Set loaded state and derive loaded/phase counts into the data."""
+        active_models = data.get("active_models")
+        models_list = (
+            active_models.get("models") if isinstance(active_models, dict) else None
+        )
+        self._models_loaded = False
+        if isinstance(models_list, list):
+            loaded_models = prefilling = generating = 0
+            for model in models_list:
+                if not isinstance(model, dict):
+                    continue
+                loaded_models += 1
+                phase_list = model.get("prefilling")
+                if isinstance(phase_list, list):
+                    prefilling += len(phase_list)
+                phase_list = model.get("generating")
+                if isinstance(phase_list, list):
+                    generating += len(phase_list)
+            self._models_loaded = loaded_models > 0
+            data["loaded_models_count"] = loaded_models
+            data["total_prefilling_requests"] = prefilling
+            data["total_generating_requests"] = generating
+
+    def _store_usage(self, result: Any, now: float) -> None:
+        """Store today's usage totals, keeping previous data on failure."""
+        if not self._fetch_failed("Usage", result):
+            totals = result.get("totals")
+            if isinstance(totals, dict):
+                self._usage_today_data = totals
+        self._usage_fetched_at = now
+
+    def _store_settings(self, result: Any, now: float) -> None:
+        """Store global settings, keeping previous data on failure."""
+        if not self._fetch_failed("Settings", result):
+            self._settings_data = result
+        self._settings_fetched_at = now
+
+    @staticmethod
+    def _derive_ssd_free(data: dict[str, Any]) -> None:
+        """Derive SSD cache free bytes from the session runtime cache."""
+        runtime_cache = data.get("runtime_cache")
+        if isinstance(runtime_cache, dict):
+            disk_max = runtime_cache.get("disk_max_bytes")
+            total_size = runtime_cache.get("total_size_bytes")
+            if (
+                isinstance(disk_max, (int, float))
+                and not isinstance(disk_max, bool)
+                and math.isfinite(disk_max)
+                and isinstance(total_size, (int, float))
+                and not isinstance(total_size, bool)
+                and math.isfinite(total_size)
+            ):
+                data["ssd_cache_free_bytes"] = max(0, disk_max - total_size)
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch the latest stats.
 
@@ -624,106 +725,26 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data = session_result
 
         if alltime_due:
-            alltime_result = by_label["alltime"]
-            if isinstance(alltime_result, BaseException):
-                if isinstance(alltime_result, asyncio.CancelledError):
-                    raise alltime_result
-                if isinstance(alltime_result, aiohttp.ClientResponseError) and (
-                    alltime_result.status in (401, 403)
-                ):
-                    raise ConfigEntryAuthFailed(
-                        "Authentication failed; check the oMLX API key"
-                    ) from alltime_result
-                if self._alltime_data is None:
-                    self._record_failure()
-                    raise UpdateFailed(
-                        f"Error fetching oMLX stats: {alltime_result}"
-                    ) from alltime_result
-                _LOGGER.debug(
-                    "All-time stats refresh failed, keeping previous data: %s",
-                    alltime_result,
-                )
-            else:
-                self._alltime_data = alltime_result
-            self._alltime_fetched_at = now
-
+            self._store_alltime(by_label["alltime"], now)
         if device_due:
-            device_result = by_label["device"]
-            if not self._fetch_failed("Device info", device_result):
-                device_result.pop("owner_hash", None)
-                self._device_info_data = device_result
-            self._device_info_fetched_at = now
-
+            self._store_device_info(by_label["device"], now)
         if models_due:
-            models_result = by_label["models"]
-            if not self._fetch_failed("Models", models_result):
-                models = models_result.get("models")
-                if isinstance(models, list):
-                    self._model_ids = [
-                        model["id"]
-                        for model in models
-                        if isinstance(model, dict)
-                        and isinstance(model.get("id"), str)
-                        and model["id"]
-                    ]
-                    self._models_total = len(self._model_ids)
-            self._models_fetched_at = now
+            self._store_models(by_label["models"], now)
 
-        active_models = data.get("active_models")
-        models_list = (
-            active_models.get("models") if isinstance(active_models, dict) else None
-        )
-        self._models_loaded = False
-        if isinstance(models_list, list):
-            loaded_models = prefilling = generating = 0
-            for model in models_list:
-                if not isinstance(model, dict):
-                    continue
-                loaded_models += 1
-                phase_list = model.get("prefilling")
-                if isinstance(phase_list, list):
-                    prefilling += len(phase_list)
-                phase_list = model.get("generating")
-                if isinstance(phase_list, list):
-                    generating += len(phase_list)
-            self._models_loaded = loaded_models > 0
-            data["loaded_models_count"] = loaded_models
-            data["total_prefilling_requests"] = prefilling
-            data["total_generating_requests"] = generating
+        self._derive_loaded_and_phases(data)
 
         # Today's usage aggregates and read-only settings: same 5-minute
         # cadence as all-time stats; failures keep previous data.
         if usage_due:
-            usage_result = by_label["usage"]
-            if not self._fetch_failed("Usage", usage_result):
-                totals = usage_result.get("totals")
-                if isinstance(totals, dict):
-                    self._usage_today_data = totals
-            self._usage_fetched_at = now
-
+            self._store_usage(by_label["usage"], now)
         if settings_due:
-            settings_result = by_label["settings"]
-            if not self._fetch_failed("Settings", settings_result):
-                self._settings_data = settings_result
-            self._settings_fetched_at = now
+            self._store_settings(by_label["settings"], now)
 
         if self._consecutive_failures:
             self._reset_failure_state()
         self.update_interval = timedelta(seconds=self._current_interval())
 
-        runtime_cache = data.get("runtime_cache")
-        if isinstance(runtime_cache, dict):
-            disk_max = runtime_cache.get("disk_max_bytes")
-            total_size = runtime_cache.get("total_size_bytes")
-            if (
-                isinstance(disk_max, (int, float))
-                and not isinstance(disk_max, bool)
-                and math.isfinite(disk_max)
-                and isinstance(total_size, (int, float))
-                and not isinstance(total_size, bool)
-                and math.isfinite(total_size)
-            ):
-                data["ssd_cache_free_bytes"] = max(0, disk_max - total_size)
+        self._derive_ssd_free(data)
 
         data["alltime"] = self._alltime_data
         data["device_info"] = self._device_info_data
