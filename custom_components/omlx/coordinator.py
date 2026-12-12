@@ -565,67 +565,27 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     ),
                 )
             )
-        if device_due:
-            fetches.append(
-                (
-                    "device",
-                    async_fetch_json(
-                        self.hass,
-                        self.host,
-                        self.port,
-                        self.api_key,
-                        DEVICE_INFO_PATH,
-                        use_https=self.use_https,
-                        verify_ssl=self.verify_ssl,
-                    ),
+        for due, label, path in (
+            (device_due, "device", DEVICE_INFO_PATH),
+            (models_due, "models", MODELS_PATH),
+            (usage_due, "usage", USAGE_PATH),
+            (settings_due, "settings", SETTINGS_PATH),
+        ):
+            if due:
+                fetches.append(
+                    (
+                        label,
+                        async_fetch_json(
+                            self.hass,
+                            self.host,
+                            self.port,
+                            self.api_key,
+                            path,
+                            use_https=self.use_https,
+                            verify_ssl=self.verify_ssl,
+                        ),
+                    )
                 )
-            )
-        if models_due:
-            fetches.append(
-                (
-                    "models",
-                    async_fetch_json(
-                        self.hass,
-                        self.host,
-                        self.port,
-                        self.api_key,
-                        MODELS_PATH,
-                        use_https=self.use_https,
-                        verify_ssl=self.verify_ssl,
-                    ),
-                )
-            )
-
-        if usage_due:
-            fetches.append(
-                (
-                    "usage",
-                    async_fetch_json(
-                        self.hass,
-                        self.host,
-                        self.port,
-                        self.api_key,
-                        USAGE_PATH,
-                        use_https=self.use_https,
-                        verify_ssl=self.verify_ssl,
-                    ),
-                )
-            )
-        if settings_due:
-            fetches.append(
-                (
-                    "settings",
-                    async_fetch_json(
-                        self.hass,
-                        self.host,
-                        self.port,
-                        self.api_key,
-                        SETTINGS_PATH,
-                        use_https=self.use_https,
-                        verify_ssl=self.verify_ssl,
-                    ),
-                )
-            )
 
         results = await asyncio.gather(
             *(coro for _, coro in fetches), return_exceptions=True
