@@ -1092,6 +1092,14 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result["errors"], {"base": "cannot_connect"})
 
+    async def test_user_step_timeout_is_cannot_connect(self) -> None:
+        self.fetch_error = TimeoutError("slow")
+        flow = self._make_flow()
+        result = await flow.async_step_user(
+            {"host": "h", "port": 8000, "api_key": "k"}
+        )
+        self.assertEqual(result["errors"], {"base": "cannot_connect"})
+
     async def test_user_step_initial_form(self) -> None:
         flow = self._make_flow()
         result = await flow.async_step_user(None)
@@ -1403,6 +1411,7 @@ class NumberEntityTests(unittest.IsolatedAsyncioTestCase):
         class FakeCoordinator:
             def __init__(self) -> None:
                 self.device_info = {}
+                self.last_update_success = True
                 self.interval_calls: list[int] = []
                 self.loaded_calls: list[int] = []
                 self.refresh_calls = 0
@@ -1456,6 +1465,20 @@ class NumberEntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(coord.loaded_calls, [3])
         self.assertEqual(coord.interval_calls, [])
         self.assertEqual(updates[0][1], {"loaded_update_interval": 3})
+
+    def test_dedup_skips_unchanged_writes(self) -> None:
+        coord = self._coordinator()
+        entry = types.SimpleNamespace(entry_id="e1", options={})
+        ent, _ = self._make(coord, entry)
+        ent._handle_coordinator_update()
+        ent._handle_coordinator_update()
+        self.assertEqual(len(self.writes), 1)
+        ent._attr_native_value = 42
+        ent._handle_coordinator_update()
+        self.assertEqual(len(self.writes), 2)
+        coord.last_update_success = False
+        ent._handle_coordinator_update()
+        self.assertEqual(len(self.writes), 3)
 
 
 class AsyncPostTests(unittest.IsolatedAsyncioTestCase):
@@ -2099,6 +2122,28 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
                 pass
         self.assertIn("oMLX chat failed (HTTP 500)", str(ctx.exception))
 
+    async def test_stream_parallel_tool_calls_and_end_flush(self) -> None:
+        self.lines = [
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"c2","function":{"name":"second","arguments":"{\\"b\\":"}}]},"finish_reason":null}]}\n',
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"first","arguments":"{\\"a\\":1}"}}]},"finish_reason":null}]}\n',
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"arguments":"2}"}}]},"finish_reason":null}]}\n',
+            b"data: [DONE]\n",
+        ]
+        coord = self._make_coord()
+        deltas = [
+            delta
+            async for delta in coord.async_chat_stream("m1", [], [])
+        ]
+        self.assertNotIn("tools", self.post_calls[-1][1]["json"])
+        tool_calls = [tc for d in deltas for tc in d.get("tool_calls") or []]
+        self.assertEqual([tc.id for tc in tool_calls], ["c1", "c2"])
+        self.assertEqual(
+            [tc.tool_name for tc in tool_calls], ["first", "second"]
+        )
+        self.assertEqual(
+            [tc.tool_args for tc in tool_calls], [{"a": 1}, {"b": 2}]
+        )
+
     async def test_stream_invalid_tool_arguments(self) -> None:
         self.lines = [
             b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"t","arguments":"not json"}}]},"finish_reason":"tool_calls"}]}\n',
@@ -2291,6 +2336,91 @@ class SelectEntityTests(unittest.IsolatedAsyncioTestCase):
         coord.chat_model = "m2"
         ent._handle_coordinator_update()
         self.assertEqual(len(self.writes), 2)
+
+class PlatformSetupTests(unittest.IsolatedAsyncioTestCase):
+    """Platform setup wiring, entity metadata and description invariants."""
+
+    async def _setup(self, module):
+        coord = coord_module.OMLXDataUpdateCoordinator.__new__(
+            coord_module.OMLXDataUpdateCoordinator
+        )
+        coord.device_info = {"identifiers": {("omlx", "e1")}}
+        coord.data = {}
+        coord.last_update_success = True
+        coord.chat_model = ""
+        coord._model_ids = []
+        hass = types.SimpleNamespace(data={"omlx": {"e1": coord}})
+        entry = types.SimpleNamespace(entry_id="e1", options={}, data={})
+        added: list = []
+
+        def async_add_entities(entities) -> None:
+            added.extend(entities)
+
+        await module.async_setup_entry(hass, entry, async_add_entities)
+        return coord, added
+
+    async def test_platform_setup_counts_and_metadata(self) -> None:
+        from custom_components.omlx import (
+            button,
+            conversation,
+            number,
+            select,
+            sensor,
+        )
+
+        cases = (
+            (sensor, 51, "sensor"),
+            (number, 2, "number"),
+            (button, 5, "button"),
+            (select, 1, "select"),
+            (conversation, 1, "conversation"),
+        )
+        for module, count, label in cases:
+            with self.subTest(platform=label):
+                coord, added = await self._setup(module)
+                self.assertEqual(len(added), count)
+                unique_ids = [ent._attr_unique_id for ent in added]
+                self.assertEqual(len(set(unique_ids)), count)
+                for ent in added:
+                    self.assertTrue(ent._attr_unique_id.startswith("e1_"))
+                    self.assertEqual(ent._attr_device_info, coord.device_info)
+                    self.assertTrue(ent._attr_has_entity_name)
+
+    def test_description_invariants(self) -> None:
+        from custom_components.omlx import button, number, select, sensor
+
+        all_sensors = (*sensor.SENSORS, *sensor.ALLTIME_SENSORS)
+        self.assertEqual(len(sensor.SENSORS), 43)
+        self.assertEqual(len(sensor.ALLTIME_SENSORS), 8)
+        self.assertEqual(len(all_sensors), 51)
+        self.assertEqual(len({d.key for d in all_sensors}), 51)
+        self.assertEqual(
+            {d.key for d in sensor.ALLTIME_SENSORS},
+            {f"alltime_{key}" for key in sensor._ALLTIME_KEYS},
+        )
+        self.assertEqual(
+            {
+                d.key
+                for d in sensor.SENSORS
+                if d.native_unit_of_measurement == "M tokens"
+            },
+            set(sensor._TOKEN_KEYS),
+        )
+        for desc in (
+            *all_sensors,
+            *button.BUTTONS,
+            *number.NUMBERS,
+            select.CHAT_MODEL,
+        ):
+            with self.subTest(key=desc.key):
+                self.assertTrue(desc.icon)
+        self.assertEqual(len({d.key for d in button.BUTTONS}), 5)
+        self.assertEqual(len({d.path for d in button.BUTTONS}), 5)
+        self.assertTrue(
+            all("restart" not in d.path for d in button.BUTTONS)
+        )
+        self.assertEqual(len({d.key for d in number.NUMBERS}), 2)
+
 
 class IntegrationInitTests(unittest.IsolatedAsyncioTestCase):
     """Setup/unload entry lifecycle and hass.data cleanup."""
