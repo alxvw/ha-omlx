@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import importlib.util
+import json
 import pathlib
 import sys
 import tempfile
@@ -521,6 +522,7 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.calls: list[tuple[str, str]] = []
         self.session_models: list = []
+        self.session_active_models = True
         self.runtime_cache: dict = {
             "disk_max_bytes": 1000,
             "total_size_bytes": 400,
@@ -558,10 +560,9 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
     async def _fake_stats(self, hass, connection, scope="session"):
         self.calls.append(("stats", scope))
         self._maybe_raise(self.stats_modes[scope])
-        payload = {
-            "scope": scope,
-            "active_models": {"models": self.session_models},
-        }
+        payload: dict = {"scope": scope}
+        if self.session_active_models:
+            payload["active_models"] = {"models": self.session_models}
         if scope == "session":
             payload["runtime_cache"] = self.runtime_cache
         return payload
@@ -745,6 +746,15 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         await coord._async_update_data()
         self.assertEqual(coord.update_interval, timedelta(seconds=15))
 
+    async def test_missing_active_models_marks_not_loaded(self) -> None:
+        coord = self._make_coordinator()
+        coord._models_loaded = True
+        self.session_active_models = False
+        data = await coord._async_update_data()
+        self.assertFalse(coord._models_loaded)
+        self.assertNotIn("loaded_models_count", data)
+        self.assertEqual(coord.update_interval, timedelta(seconds=15))
+
     async def test_ssd_free_derived(self) -> None:
         coord = self._make_coordinator()
         self.runtime_cache = {"disk_max_bytes": 100, "total_size_bytes": 250}
@@ -844,6 +854,20 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
                 await coord._async_update_data()
             self.assertEqual(coord.update_interval, timedelta(seconds=expected))
 
+    async def test_backoff_never_speeds_up_configured_interval(self) -> None:
+        coord = self._make_coordinator()
+        coord._idle_interval = 60
+        coord.update_interval = timedelta(seconds=60)
+        self.stats_modes["session"] = "conn"
+        with self.assertRaises(coord_module.UpdateFailed):
+            await coord._async_update_data()
+        self.assertEqual(coord.update_interval, timedelta(seconds=60))
+        coord._failure_since = time.monotonic() - 301
+        for expected in (120, 240, 480, 960, 1800, 1800):
+            with self.assertRaises(coord_module.UpdateFailed):
+                await coord._async_update_data()
+            self.assertEqual(coord.update_interval, timedelta(seconds=expected))
+
     async def test_success_resets_backoff(self) -> None:
         coord = self._make_coordinator()
         self.stats_modes["session"] = "conn"
@@ -870,6 +894,16 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(coord._failure_since)
         self.assertEqual(coord._post_grace_failures, 0)
         self.assertEqual(coord.update_interval, timedelta(seconds=20))
+        coord._models_loaded = True
+        coord._consecutive_failures = 2
+        coord._failure_since = time.monotonic()
+        coord._post_grace_failures = 1
+        coord.set_loaded_update_interval(7)
+        self.assertEqual(coord._loaded_interval, 7)
+        self.assertEqual(coord._consecutive_failures, 0)
+        self.assertIsNone(coord._failure_since)
+        self.assertEqual(coord._post_grace_failures, 0)
+        self.assertEqual(coord.update_interval, timedelta(seconds=7))
 
     async def test_cancellation_propagates(self) -> None:
         # Session cancellation is not converted to UpdateFailed/backoff.
@@ -1043,6 +1077,17 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(self.calls, [("proxy.local", 8443, "k", True, False)])
 
+    async def test_user_step_explicit_port_beats_pasted_port(self) -> None:
+        flow = self._make_flow()
+        result = await flow.async_step_user(
+            {"host": "proxy.local:8443", "port": 9000, "api_key": "k"}
+        )
+        self.assertEqual(result["data"]["host"], "proxy.local")
+        self.assertEqual(result["data"]["port"], 9000)
+        self.assertEqual(
+            self.calls, [("proxy.local", 9000, "k", False, True)]
+        )
+
     async def test_user_step_defaults(self) -> None:
         flow = self._make_flow()
         result = await flow.async_step_user(
@@ -1194,6 +1239,25 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["type"], "form")
         self.assertEqual(result["step_id"], "reauth_confirm")
         self.assertEqual(result["errors"], {"base": "invalid_auth"})
+
+    async def test_reauth_confirm_invalid_host_shows_error(self) -> None:
+        flow = self._make_flow()
+        result = await flow.async_step_reauth_confirm(
+            {"host": "  ", "port": 8000, "api_key": "new"}
+        )
+        self.assertEqual(result["type"], "form")
+        self.assertEqual(result["step_id"], "reauth_confirm")
+        self.assertEqual(result["errors"], {"base": "invalid_host"})
+        self.assertEqual(self.calls, [])
+
+    async def test_reauth_confirm_cannot_connect_shows_error(self) -> None:
+        self.fetch_error = TimeoutError("slow")
+        flow = self._make_flow()
+        result = await flow.async_step_reauth_confirm(
+            {"host": "192.168.1.70", "port": 8000, "api_key": "new"}
+        )
+        self.assertEqual(result["type"], "form")
+        self.assertEqual(result["errors"], {"base": "cannot_connect"})
 
     async def test_reauth_confirm_already_configured_aborts(self) -> None:
         self.hass.config_entries.async_entry_for_domain_unique_id = (
@@ -1807,6 +1871,46 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(error):
             await ent._async_handle_message(user_input, chat_log)
 
+    async def test_messages_from_chat_log_serialization(self) -> None:
+        tool_call = types.SimpleNamespace(
+            id="call-1",
+            tool_name="light.turn_on",
+            tool_args={"entity_id": "light.x"},
+        )
+        chat_log = types.SimpleNamespace(
+            content=[
+                self.content_types.SystemContent(content="sys"),
+                self.content_types.UserContent(content="hi"),
+                self.content_types.AssistantContent(
+                    agent_id="a1", content="", tool_calls=[tool_call]
+                ),
+                self.content_types.ToolResultContent(
+                    agent_id="a1",
+                    tool_call_id="call-1",
+                    tool_name="light.turn_on",
+                    result=types.SimpleNamespace(data={"state": "on"}),
+                ),
+            ]
+        )
+        messages = await self.conv._messages_from_chat_log(chat_log)
+        self.assertEqual(messages[0], {"role": "system", "content": "sys"})
+        self.assertEqual(messages[1], {"role": "user", "content": "hi"})
+        assistant = messages[2]
+        self.assertEqual(assistant["role"], "assistant")
+        self.assertEqual(assistant["content"], "")
+        call = assistant["tool_calls"][0]
+        self.assertEqual(call["id"], "call-1")
+        self.assertEqual(call["type"], "function")
+        self.assertEqual(call["function"]["name"], "light.turn_on")
+        self.assertEqual(
+            json.loads(call["function"]["arguments"]),
+            {"entity_id": "light.x"},
+        )
+        tool = messages[3]
+        self.assertEqual(tool["role"], "tool")
+        self.assertEqual(tool["tool_call_id"], "call-1")
+        self.assertEqual(json.loads(tool["content"]), {"state": "on"})
+
     async def test_converse_error_returns_error_result(self) -> None:
         class FakeCoordinator:
             def conversation_model(self):
@@ -2067,6 +2171,9 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stream_ignores_malformed_chunks(self) -> None:
         self.lines = [
+            b"data: not json\n",
+            b": keepalive\n",
+            b"data: \n",
             b'data: {"choices":"nope"}\n',
             b'data: {"choices":["nope"]}\n',
             b'data: {"choices":[{"delta":"nope"}]}\n',
@@ -2147,6 +2254,18 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
     async def test_stream_invalid_tool_arguments(self) -> None:
         self.lines = [
             b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"t","arguments":"not json"}}]},"finish_reason":"tool_calls"}]}\n',
+            b"data: [DONE]\n",
+        ]
+        coord = self._make_coord()
+        error = sys.modules["homeassistant.exceptions"].HomeAssistantError
+        with self.assertRaises(error) as ctx:
+            async for _ in coord.async_chat_stream("m1", [], []):
+                pass
+        self.assertIn("invalid tool call", str(ctx.exception))
+
+    async def test_stream_tool_arguments_must_be_object(self) -> None:
+        self.lines = [
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"t","arguments":"[]"}}]},"finish_reason":"tool_calls"}]}\n',
             b"data: [DONE]\n",
         ]
         coord = self._make_coord()
