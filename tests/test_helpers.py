@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import importlib.util
 import pathlib
 import sys
 import tempfile
@@ -105,7 +106,15 @@ def _install_stubs() -> None:
     class EntityCategory:
         CONFIG = "config"
 
+    class Platform:
+        SENSOR = "sensor"
+        NUMBER = "number"
+        BUTTON = "button"
+        CONVERSATION = "conversation"
+        SELECT = "select"
+
     const_module.EntityCategory = EntityCategory
+    const_module.Platform = Platform
 
     exceptions = _stub_module("homeassistant.exceptions")
 
@@ -195,7 +204,11 @@ def _install_stubs() -> None:
         pass
 
     class ConversationEntity:
-        pass
+        async def async_added_to_hass(self) -> None:
+            pass
+
+        async def async_will_remove_from_hass(self) -> None:
+            pass
 
     class ConversationEntityFeature:
         CONTROL = 1
@@ -1079,6 +1092,54 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result["errors"], {"base": "cannot_connect"})
 
+    async def test_user_step_initial_form(self) -> None:
+        flow = self._make_flow()
+        result = await flow.async_step_user(None)
+        self.assertEqual(result["type"], "form")
+        self.assertEqual(result["step_id"], "user")
+        self.assertEqual(self.calls, [])
+
+    async def test_reconfigure_missing_entry_aborts(self) -> None:
+        flow = self._make_flow(entry_id="missing")
+        result = await flow.async_step_reconfigure()
+        self.assertEqual(result["type"], "abort")
+        self.assertEqual(result["reason"], "reconfigure_failed")
+        self.assertEqual(self.calls, [])
+
+    async def test_reconfigure_invalid_host_shows_error(self) -> None:
+        flow = self._make_flow()
+        await flow.async_step_reconfigure(None)
+        result = await flow.async_step_reconfigure(
+            {"host": "  ", "port": 8000, "api_key": "k"}
+        )
+        self.assertEqual(result["type"], "form")
+        self.assertEqual(result["errors"], {"base": "invalid_host"})
+        self.assertEqual(self.calls, [])
+
+    async def test_reconfigure_auth_error_shows_error(self) -> None:
+        self.fetch_error = sys.modules["aiohttp"].ClientResponseError(status=401)
+        flow = self._make_flow()
+        await flow.async_step_reconfigure(None)
+        result = await flow.async_step_reconfigure(
+            {"host": "10.0.0.9", "port": 8000, "api_key": "bad"}
+        )
+        self.assertEqual(result["type"], "form")
+        self.assertEqual(result["errors"], {"base": "invalid_auth"})
+        self.assertEqual(len(self.calls), 1)
+
+    async def test_reconfigure_conflict_aborts(self) -> None:
+        self.hass.config_entries.async_entry_for_domain_unique_id = (
+            lambda domain, uid: types.SimpleNamespace(entry_id="other")
+        )
+        flow = self._make_flow()
+        await flow.async_step_reconfigure(None)
+        result = await flow.async_step_reconfigure(
+            {"host": "10.0.0.9", "port": 8000, "api_key": "k9"}
+        )
+        self.assertEqual(result["type"], "abort")
+        self.assertEqual(result["reason"], "already_configured")
+        self.assertEqual(self.calls, [])
+
     async def test_reconfigure_old_ha_first_call_shows_form(self) -> None:
         flow = self._make_flow()
         result = await flow.async_step_reconfigure(dict(self.entry_data))
@@ -1179,8 +1240,19 @@ class SensorEntityTests(unittest.TestCase):
         }
         ent, _, _ = self._make("total_tokens_served", data)
         self.assertEqual(ent.native_value, 45.008437)
+        self.assertEqual(
+            ent.extra_state_attributes,
+            {"human_readable": "45.01 M", "raw_value": 45008437},
+        )
         ent, _, _ = self._make("alltime_total_tokens_served", data)
         self.assertEqual(ent.native_value, 45.008437)
+        self.assertEqual(
+            ent.extra_state_attributes,
+            {"human_readable": "45.01 M", "raw_value": 45008437},
+        )
+        ent, _, _ = self._make("total_requests", {"total_requests": 7})
+        self.assertEqual(ent.native_value, 7)
+        self.assertIsNone(ent.extra_state_attributes)
 
     def test_device_memory_multiplier_and_attribute(self) -> None:
         ent, _, _ = self._make(
@@ -1190,6 +1262,9 @@ class SensorEntityTests(unittest.TestCase):
         self.assertEqual(
             ent.extra_state_attributes, {"human_readable": "16.00 GiB"}
         )
+        ent, _, _ = self._make("device_memory", {"device_info": {}})
+        self.assertIsNone(ent.native_value)
+        self.assertIsNone(ent.extra_state_attributes)
 
     def test_non_finite_becomes_unknown(self) -> None:
         ent, _, _ = self._make(
@@ -1709,6 +1784,163 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(error):
             await ent._async_handle_message(user_input, chat_log)
 
+    async def test_converse_error_returns_error_result(self) -> None:
+        class FakeCoordinator:
+            def conversation_model(self):
+                raise AssertionError("must not be called")
+
+            async def async_chat_stream(self, model, messages, tools):
+                raise AssertionError("must not be called")
+                yield  # pragma: no cover
+
+        chat_log = self._fake_chat_log([])
+        error_cls = self.content_types.ConverseError
+
+        async def failing_provide(*args):
+            raise error_cls("boom")
+
+        chat_log.async_provide_llm_data = failing_provide
+        ent = self._make_entity(FakeCoordinator())
+        user_input = types.SimpleNamespace(
+            text="hi",
+            extra_system_prompt=None,
+            as_llm_context=lambda domain: ("ctx", domain),
+        )
+        result = await ent._async_handle_message(user_input, chat_log)
+        self.assertEqual(result, {"type": "error_result", "speech": "boom"})
+
+    async def test_no_llm_api_sends_no_tools(self) -> None:
+        chat_calls: list[tuple] = []
+
+        class FakeCoordinator:
+            def conversation_model(self):
+                return "test-model"
+
+            async def async_chat_stream(self, model, messages, tools):
+                chat_calls.append((model, messages, tools))
+                yield {"content": "Hi"}
+
+        chat_log = self._fake_chat_log([])
+        chat_log.llm_api = None
+        ent = self._make_entity(FakeCoordinator())
+        user_input = types.SimpleNamespace(
+            text="hi",
+            extra_system_prompt=None,
+            as_llm_context=lambda domain: ("ctx", domain),
+        )
+        result = await ent._async_handle_message(user_input, chat_log)
+        self.assertEqual(result["speech"], "Hi")
+        self.assertEqual(chat_calls[0][2], [])
+        self.assertEqual(
+            [message["role"] for message in chat_calls[0][1]],
+            ["system", "user"],
+        )
+
+    async def test_tool_loop_stops_at_max_iterations(self) -> None:
+        tool_input_cls = self.llm_types.ToolInput
+        calls: list[tuple] = []
+
+        class FakeCoordinator:
+            def conversation_model(self):
+                return "test-model"
+
+            async def async_chat_stream(self, model, messages, tools):
+                calls.append((model, messages, tools))
+                yield {
+                    "tool_calls": [
+                        tool_input_cls(
+                            id=f"call-{len(calls)}",
+                            tool_name="light.turn_on",
+                            tool_args={},
+                        )
+                    ]
+                }
+
+        chat_log = self._fake_chat_log([])
+        ent = self._make_entity(FakeCoordinator())
+        user_input = types.SimpleNamespace(
+            text="turn it on",
+            extra_system_prompt=None,
+            as_llm_context=lambda domain: ("ctx", domain),
+        )
+        await ent._async_handle_message(user_input, chat_log)
+        self.assertEqual(len(calls), self.conv.MAX_TOOL_ITERATIONS)
+
+    def test_format_tool_description_optional(self) -> None:
+        formatted = self.conv._format_tool(
+            types.SimpleNamespace(
+                name="light.turn_on",
+                description="Turn on a light",
+                parameters=object(),
+            ),
+            None,
+        )
+        self.assertEqual(formatted["type"], "function")
+        self.assertEqual(formatted["function"]["name"], "light.turn_on")
+        self.assertEqual(
+            formatted["function"]["description"], "Turn on a light"
+        )
+        self.assertNotIn("oneOf", formatted["function"]["parameters"])
+        minimal = self.conv._format_tool(
+            types.SimpleNamespace(name="ping", description="", parameters=object()),
+            None,
+        )
+        self.assertNotIn("description", minimal["function"])
+
+    async def test_user_attachments_filter_non_image_and_blank_content(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            img_path = pathlib.Path(tmp) / "img.png"
+            img_path.write_bytes(b"\x89PNGdata")
+            pdf_path = pathlib.Path(tmp) / "doc.pdf"
+            pdf_path.write_bytes(b"%PDF")
+            image = types.SimpleNamespace(mime_type="image/png", path=img_path)
+            document = types.SimpleNamespace(
+                mime_type="application/pdf", path=pdf_path
+            )
+            chat_log = types.SimpleNamespace(
+                content=[
+                    self.content_types.UserContent(
+                        content="", attachments=[image, document]
+                    ),
+                    self.content_types.UserContent(
+                        content="", attachments=[document]
+                    ),
+                ]
+            )
+            messages = await self.conv._messages_from_chat_log(chat_log)
+        parts = messages[0]["content"]
+        self.assertEqual(len(parts), 1)
+        self.assertIn("image_url", parts[0])
+        self.assertEqual(messages[1], {"role": "user", "content": ""})
+
+    async def test_agent_registration_add_remove(self) -> None:
+        recorded: list[tuple] = []
+        conv_mod = self.conv.conversation
+        orig_set = conv_mod.async_set_agent
+        orig_unset = conv_mod.async_unset_agent
+        conv_mod.async_set_agent = (
+            lambda hass, entry, agent: recorded.append(("set", hass, entry, agent))
+        )
+        conv_mod.async_unset_agent = (
+            lambda hass, entry: recorded.append(("unset", hass, entry))
+        )
+        self.addCleanup(setattr, conv_mod, "async_set_agent", orig_set)
+        self.addCleanup(setattr, conv_mod, "async_unset_agent", orig_unset)
+        ent = self._make_entity(object())
+        ent.hass = types.SimpleNamespace()
+        await ent.async_added_to_hass()
+        self.assertEqual(
+            recorded, [("set", ent.hass, ent._config_entry, ent)]
+        )
+        await ent.async_will_remove_from_hass()
+        self.assertEqual(recorded[1], ("unset", ent.hass, ent._config_entry))
+
+    def test_supported_languages(self) -> None:
+        ent = self._make_entity(object())
+        self.assertEqual(ent.supported_languages, "*")
+
 
 class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
     """Streaming request shape, tool assembly and error mapping."""
@@ -2059,6 +2291,95 @@ class SelectEntityTests(unittest.IsolatedAsyncioTestCase):
         coord.chat_model = "m2"
         ent._handle_coordinator_update()
         self.assertEqual(len(self.writes), 2)
+
+class IntegrationInitTests(unittest.IsolatedAsyncioTestCase):
+    """Setup/unload entry lifecycle and hass.data cleanup."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        root = pathlib.Path(__file__).resolve().parent.parent
+        spec = importlib.util.spec_from_file_location(
+            "custom_components.omlx._integration_init",
+            root / "custom_components" / "omlx" / "__init__.py",
+        )
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        cls.addClassCleanup(sys.modules.pop, spec.name, None)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+        cls.init = module
+
+    def _fake_hass(self, unload_result=True):
+        self.forwarded: list[tuple] = []
+        self.unloaded: list[tuple] = []
+
+        async def forward(entry, platforms):
+            self.forwarded.append((entry, platforms))
+
+        async def unload(entry, platforms):
+            self.unloaded.append((entry, platforms))
+            return unload_result
+
+        return types.SimpleNamespace(
+            data={},
+            config_entries=types.SimpleNamespace(
+                async_forward_entry_setups=forward,
+                async_unload_platforms=unload,
+            ),
+        )
+
+    async def test_setup_stores_coordinator_and_forwards_platforms(self) -> None:
+        created: list[tuple] = []
+        refreshed: list[int] = []
+
+        class FakeCoordinator:
+            def __init__(self, hass, entry):
+                created.append((hass, entry))
+
+            async def async_config_entry_first_refresh(self):
+                refreshed.append(1)
+
+        orig = self.init.OMLXDataUpdateCoordinator
+        self.init.OMLXDataUpdateCoordinator = FakeCoordinator
+        self.addCleanup(
+            setattr, self.init, "OMLXDataUpdateCoordinator", orig
+        )
+        hass = self._fake_hass()
+        entry = types.SimpleNamespace(entry_id="e1")
+        self.assertTrue(await self.init.async_setup_entry(hass, entry))
+        self.assertEqual(created, [(hass, entry)])
+        self.assertEqual(refreshed, [1])
+        self.assertIsInstance(hass.data["omlx"]["e1"], FakeCoordinator)
+        self.assertEqual(self.forwarded, [(entry, self.init.PLATFORMS)])
+        self.assertEqual(
+            set(self.init.PLATFORMS),
+            {"sensor", "number", "button", "conversation", "select"},
+        )
+
+    async def test_unload_last_entry_clears_domain_data(self) -> None:
+        hass = self._fake_hass(unload_result=True)
+        hass.data = {"omlx": {"e1": object()}}
+        entry = types.SimpleNamespace(entry_id="e1")
+        self.assertTrue(await self.init.async_unload_entry(hass, entry))
+        self.assertEqual(hass.data, {})
+        self.assertEqual(self.unloaded, [(entry, self.init.PLATFORMS)])
+
+    async def test_unload_other_entry_remaining_keeps_domain_data(self) -> None:
+        hass = self._fake_hass(unload_result=True)
+        remaining = object()
+        hass.data = {"omlx": {"e1": object(), "e2": remaining}}
+        entry = types.SimpleNamespace(entry_id="e1")
+        self.assertTrue(await self.init.async_unload_entry(hass, entry))
+        self.assertEqual(hass.data, {"omlx": {"e2": remaining}})
+
+    async def test_unload_failure_keeps_data(self) -> None:
+        hass = self._fake_hass(unload_result=False)
+        coord = object()
+        hass.data = {"omlx": {"e1": coord}}
+        entry = types.SimpleNamespace(entry_id="e1")
+        self.assertFalse(await self.init.async_unload_entry(hass, entry))
+        self.assertEqual(hass.data, {"omlx": {"e1": coord}})
+
 
 if __name__ == "__main__":
     unittest.main()
