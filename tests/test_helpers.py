@@ -974,6 +974,7 @@ class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                 "device_info": {"owner_hash": "abc"},
                 "models_total": 10,
                 "avg_generation_tps": float("inf"),
+                "nested_list": [float("nan"), {"deep": float("-inf")}],
             }
         )
         hass = types.SimpleNamespace(data={"omlx": {"e1": coord}})
@@ -993,6 +994,9 @@ class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
             out["stats"]["device_info"]["owner_hash"], "**REDACTED**"
         )
         self.assertIsNone(out["stats"]["avg_generation_tps"])
+        self.assertEqual(
+            out["stats"]["nested_list"], [None, {"deep": None}]
+        )
         self.assertEqual(set(out), {"config_entry", "stats"})
 
     async def test_missing_coordinator(self) -> None:
@@ -1193,6 +1197,27 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["reason"], "already_configured")
         self.assertEqual(self.calls, [])
 
+    async def test_reconfigure_suggests_data_chat_model_without_options(
+        self,
+    ) -> None:
+        self.hass.config_entries.async_get_entry = lambda eid: (
+            types.SimpleNamespace(
+                entry_id="e1",
+                data={
+                    "host": "h",
+                    "port": 8000,
+                    "api_key": "k",
+                    "chat_model": "data-model",
+                },
+                options={},
+            )
+        )
+        flow = self._make_flow()
+        result = await flow.async_step_reconfigure(None)
+        self.assertEqual(
+            result["data_schema"]["suggested"]["chat_model"], "data-model"
+        )
+
     async def test_reconfigure_old_ha_first_call_shows_form(self) -> None:
         flow = self._make_flow()
         result = await flow.async_step_reconfigure(dict(self.entry_data))
@@ -1383,6 +1408,11 @@ class SensorEntityTests(unittest.TestCase):
             "loaded_models", {"loaded_models_count": 2}
         )
         self.assertEqual(ent.native_value, 2)
+        ent, _, _ = self._make(
+            "device_chip", {"device_info": {"chip_name": "M6"}}
+        )
+        self.assertEqual(ent.native_value, "M6")
+        self.assertIsNone(ent.extra_state_attributes)
 
     def test_dedup_skips_unchanged_writes(self) -> None:
         ent, coord, writes = self._make("total_requests", {"total_requests": 5})
@@ -2539,6 +2569,62 @@ class PlatformSetupTests(unittest.IsolatedAsyncioTestCase):
             all("restart" not in d.path for d in button.BUTTONS)
         )
         self.assertEqual(len({d.key for d in number.NUMBERS}), 2)
+
+
+class RepositoryInvariantTests(unittest.TestCase):
+    """Manifest key order and translation drift invariants."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.root = (
+            pathlib.Path(__file__).resolve().parent.parent
+            / "custom_components"
+            / "omlx"
+        )
+
+    def _flatten(self, data: dict, prefix: str = "") -> set[str]:
+        keys: set[str] = set()
+        for key, value in data.items():
+            full = f"{prefix}.{key}" if prefix else key
+            if isinstance(value, dict):
+                keys |= self._flatten(value, full)
+            else:
+                keys.add(full)
+        return keys
+
+    def test_strings_match_english_translation(self) -> None:
+        strings = json.loads(
+            (self.root / "strings.json").read_text(encoding="utf-8")
+        )
+        english = json.loads(
+            (self.root / "translations" / "en.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(strings, english)
+
+    def test_all_locales_mirror_string_keys(self) -> None:
+        strings = json.loads(
+            (self.root / "strings.json").read_text(encoding="utf-8")
+        )
+        base_keys = self._flatten(strings)
+        translation_files = sorted(
+            (self.root / "translations").glob("*.json")
+        )
+        self.assertGreaterEqual(len(translation_files), 7)
+        for path in translation_files:
+            with self.subTest(locale=path.name):
+                other = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(self._flatten(other), base_keys)
+
+    def test_manifest_key_order_and_version(self) -> None:
+        manifest = json.loads(
+            (self.root / "manifest.json").read_text(encoding="utf-8")
+        )
+        keys = list(manifest)
+        self.assertEqual(keys[:2], ["domain", "name"])
+        self.assertEqual(keys[2:], sorted(keys[2:]))
+        self.assertRegex(manifest["version"], r"^\d+\.\d+\.\d+$")
 
 
 class IntegrationInitTests(unittest.IsolatedAsyncioTestCase):
