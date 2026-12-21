@@ -11,7 +11,7 @@ roles in Home Assistant:
   admin action buttons, and polling intervals adjustable from Home
   Assistant itself.
 
-Last tested against **oMLX 0.8.6rc1** (Dec 2026). Requires
+Last tested against **oMLX 0.8.7** (Dec 2026). Requires
 **Home Assistant 2025.9.0 or newer**.
 
 > **100% vibe coded.** Every file in this repository was written by an AI
