@@ -89,7 +89,8 @@ class OMLXUpdateIntervalNumber(CoordinatorEntity, NumberEntity):
         self._attr_unique_id = f"{entry.entry_id}_{description.key}"
         self._attr_device_info = coordinator.device_info
         self._attr_native_value = normalize_interval(
-            entry.options.get(description.key, description.default)
+            entry.options.get(description.key, description.default),
+            description.default,
         )
         self._last_signature = None
 
@@ -104,7 +105,7 @@ class OMLXUpdateIntervalNumber(CoordinatorEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         """Apply a new interval and persist it in the config entry."""
-        seconds = normalize_interval(value)
+        seconds = normalize_interval(value, self.entity_description.default)
         self.hass.config_entries.async_update_entry(
             self._entry,
             options={**self._entry.options, self.entity_description.key: seconds},

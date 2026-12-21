@@ -29,7 +29,11 @@ from .const import (
     MAX_TCP_PORT,
     MIN_TCP_PORT,
 )
-from .coordinator import _Connection, async_fetch_stats, parse_host_port
+from .coordinator import (
+    _Connection,
+    async_fetch_stats,
+    normalize_host_settings,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -55,21 +59,22 @@ REAUTH_SCHEMA = vol.Schema(
 )
 
 
-def _connection_from_input(user_input: dict[str, Any]) -> _Connection:
+def _connection_from_input(
+    user_input: dict[str, Any], port_baseline: Any = DEFAULT_PORT
+) -> _Connection:
     """Extract validated connection settings from submitted form data."""
     raw_host = str(user_input[CONF_HOST]).strip()
-    host, url_port = parse_host_port(raw_host)
-    port = user_input[CONF_PORT]
-    if url_port is not None and port == DEFAULT_PORT:
-        port = url_port
+    host, port, use_https = normalize_host_settings(
+        raw_host,
+        user_input[CONF_PORT],
+        bool(user_input.get(CONF_USE_HTTPS, False)),
+        port_baseline,
+    )
     return _Connection(
         host=host,
         port=port,
         api_key=str(user_input.get(CONF_API_KEY, "")).strip(),
-        use_https=(
-            bool(user_input.get(CONF_USE_HTTPS, False))
-            or raw_host.lower().startswith("https://")
-        ),
+        use_https=use_https,
         verify_ssl=bool(user_input.get(CONF_VERIFY_SSL, True)),
         chat_model=str(user_input.get(CONF_CHAT_MODEL, "") or "").strip(),
     )
@@ -89,19 +94,24 @@ def _entry_data(connection: _Connection) -> dict[str, Any]:
 
 def _suggested_data(entry: ConfigEntry) -> dict[str, Any]:
     """Form suggestions from the stored entry (options chat model wins)."""
+    host, port, use_https = normalize_host_settings(
+        entry.data[CONF_HOST],
+        entry.data[CONF_PORT],
+        bool(entry.data.get(CONF_USE_HTTPS, False)),
+    )
     return _entry_data(
         _Connection(
-            host=entry.data[CONF_HOST],
-            port=entry.data[CONF_PORT],
+            host=host,
+            port=port,
             api_key=entry.data.get(CONF_API_KEY, ""),
-            use_https=bool(entry.data.get(CONF_USE_HTTPS, False)),
+            use_https=use_https,
             verify_ssl=bool(entry.data.get(CONF_VERIFY_SSL, True)),
             chat_model=str(
                 entry.options.get(
                     CONF_CHAT_MODEL, entry.data.get(CONF_CHAT_MODEL, "")
                 )
                 or ""
-            ),
+            ).strip(),
         )
     )
 
@@ -112,7 +122,13 @@ async def _async_validate(hass: HomeAssistant, connection: _Connection) -> str |
         await async_fetch_stats(hass, connection)
     except aiohttp.ClientResponseError as err:
         return "invalid_auth" if err.status in (401, 403) else "cannot_connect"
-    except (aiohttp.ClientError, TimeoutError, TypeError, ValueError) as err:
+    except (
+        aiohttp.ClientError,
+        TimeoutError,
+        TypeError,
+        ValueError,
+        RecursionError,
+    ) as err:
         _LOGGER.debug(
             "Cannot connect to oMLX at %s:%s: %s",
             connection.host,
@@ -153,6 +169,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                     self.hass, connection
                 ):
                     errors["base"] = error
+                    user_input = _entry_data(connection)
                 else:
                     return self.async_create_entry(
                         title=f"{host}:{port}",
@@ -182,8 +199,9 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
         # as a submission once the form has been shown.
         form_shown = getattr(self, "_reconfigure_form_shown", False)
         if user_input is not None and form_shown:
+            port_baseline = suggested.get(CONF_PORT, DEFAULT_PORT)
             suggested = user_input
-            connection = _connection_from_input(user_input)
+            connection = _connection_from_input(user_input, port_baseline)
             host, port = connection.host, connection.port
 
             if not host:
@@ -198,6 +216,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                     self.hass, connection
                 ):
                     errors["base"] = error
+                    suggested = _entry_data(connection)
                 else:
                     return self.async_update_reload_and_abort(
                         entry,
@@ -234,16 +253,17 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="reauth_failed")
 
         errors: dict[str, str] = {}
-        suggested = _suggested_data(entry)
+        suggested = {**_suggested_data(entry), CONF_API_KEY: ""}
 
         if user_input is not None:
+            port_baseline = suggested.get(CONF_PORT, DEFAULT_PORT)
             suggested = user_input
             # Chat model is managed via Reconfigure/options; reauth keeps it.
             reauth_input = {
                 **user_input,
                 CONF_CHAT_MODEL: entry.data.get(CONF_CHAT_MODEL, ""),
             }
-            connection = _connection_from_input(reauth_input)
+            connection = _connection_from_input(reauth_input, port_baseline)
             host, port = connection.host, connection.port
 
             if not host:
@@ -258,6 +278,10 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                     self.hass, connection
                 ):
                     errors["base"] = error
+                    suggested = {
+                        **_entry_data(connection),
+                        CONF_API_KEY: "",
+                    }
                 else:
                     return self.async_update_reload_and_abort(
                         entry,

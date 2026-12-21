@@ -30,7 +30,8 @@ Last tested against **oMLX 0.8.7** (Dec 2026). Requires
 - **Tool calling** via Home Assistant's LLM API — expose entities in
   **Settings → Voice assistants → Expose entities** and the agent can
   control them.
-- Image attachments are sent to the model.
+- Image attachments are sent to the model; non-image files are skipped
+  and images are capped at 20 MB.
 - The chat model can be changed at runtime from the device page (see
   entity list below); no reconfiguration needed.
 
@@ -79,6 +80,9 @@ Setup validates against the live server before creating the entry.
 
 Notes:
 
+- Pasting `http(s)://` in the Host field also sets **Use HTTPS**; a pasted
+  `host:port` wins over the Port field only when that field was left
+  untouched (default during setup, stored/suggested port during Reconfigure).
 - The admin endpoints require the **main** API key. Sub-keys are rejected
   with HTTP 401 (verified live, Dec 2026); wrong or missing keys behave
   the same way.
@@ -141,7 +145,7 @@ minutes. Example attribute card:
 type: entities
 entities:
   - type: attribute
-    entity: sensor.YOUR_MODEL_MEMORY_USED
+    entity: sensor.your_model_memory_used
     attribute: human_readable
     name: Model memory (readable)
 ```
@@ -165,15 +169,18 @@ entities:
   model count hourly; device info once.
 - Unchanged sensors are not rewritten, keeping recorder/database load
   low on low-power hardware.
-- If a poll fails, entities become unavailable and recover on the next
-  successful poll. For the first 5 minutes of an outage, probing
-  continues at your configured interval (never faster than every 15 s);
-  after that it backs off exponentially, doubling per failure up to
-  30 minutes (or your configured interval if longer). Success resets
-  probing to normal. At Home Assistant startup with the server already
-  down, Home Assistant's own setup-retry backoff applies.
-- An authentication rejection (HTTP 401/403) does not enter the backoff
-  loop: Home Assistant prompts you to re-authenticate.
+- If the session poll fails (or all-time stats fail before any successful
+  fetch), entities become unavailable and recover on the next successful
+  poll. A failure of the throttled device, models, usage, or settings
+  endpoints keeps their previous values until the next scheduled attempt.
+  For the first 5 minutes of an outage, probing continues at your
+  configured interval (never faster than every 15 s); after that it backs
+  off exponentially, doubling per failure up to 30 minutes (or your
+  configured interval if longer). Success resets probing to normal. At
+  Home Assistant startup with the server already down, Home Assistant's
+  own setup-retry backoff applies.
+- An authentication rejection (HTTP 401/403) from any endpoint does not
+  enter the backoff loop: Home Assistant prompts you to re-authenticate.
 
 ### Storage and recorder impact
 
@@ -182,10 +189,10 @@ Home Assistant core:
 
 - A state row is stored only when a sensor's value actually changes.
 - Long-term statistics rows are generated for sensors with a state
-  class — a handful of rows per entity per hour. Turn off **Include in
+  class — up to 12 rows per entity per hour. Turn off **Include in
   statistics** on entities you do not graph to reduce this.
-- Changing an interval rewrites the config entry (one small `.storage`
-  write per change); normal polling writes nothing else.
+- Changing an interval or the chat model rewrites the config entry (one
+  small `.storage` write per change); normal polling writes nothing else.
 
 ## Troubleshooting
 
@@ -205,6 +212,7 @@ Copyright (C) 2026 alxvw. Licensed under the GNU General Public License
 v3.0 or later (GPL-3.0-or-later); see [LICENSE](LICENSE).
 
 The oMLX icon in `custom_components/omlx/brand/` is the upstream oMLX
-glyph, used under its Apache-2.0 license for identification only.
+glyph, used under its Apache-2.0 license for identification only (see
+[LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt) and [NOTICE](NOTICE)).
 Apache-2.0 does not grant trademark rights; this project is unofficial
 and unaffiliated with oMLX.

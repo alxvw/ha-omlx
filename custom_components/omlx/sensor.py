@@ -502,13 +502,13 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
         super()._handle_coordinator_update()
 
     @property
-    def _scale_divisor(self) -> float:
+    def _scale_divisor(self) -> int:
         """Token counters are scaled to millions (unit: M tokens)."""
         base_key = self.entity_description.key.removeprefix("alltime_")
         return 1_000_000 if base_key in _TOKEN_KEYS else 1
 
     @property
-    def _scale_multiplier(self) -> float:
+    def _scale_multiplier(self) -> int:
         """Device memory is reported in GiB; convert to bytes for data_size."""
         return (
             BINARY_UNIT_BASE**3
@@ -521,7 +521,7 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
         """Return the value at this sensor's path."""
         value = value_at(self.coordinator.data or {}, self.entity_description.path)
         # bool is an int subclass but never a valid measurement here.
-        if isinstance(value, bool):
+        if value is None or isinstance(value, (bool, dict, list)):
             return None
         if isinstance(value, (int, float)):
             # HA rejects non-finite numeric states; treat them as unknown.
@@ -529,10 +529,19 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
                 return None
             divisor = self._scale_divisor
             if divisor != 1:
-                return round(value / divisor, 6)
+                scaled = round(value / divisor, 6)
+                return scaled if is_finite_number(scaled) else None
             multiplier = self._scale_multiplier
             if multiplier != 1:
-                return value * multiplier
+                scaled = value * multiplier
+                return scaled if is_finite_number(scaled) else None
+            return value
+        if (
+            self.entity_description.state_class is not None
+            or self.entity_description.native_unit_of_measurement is not None
+            or self.entity_description.device_class is not None
+        ):
+            return None
         return value
 
     @property
@@ -543,11 +552,7 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
             return {"human_readable": readable} if readable is not None else None
         if self._scale_divisor != 1:
             raw = value_at(self.coordinator.data or {}, self.entity_description.path)
-            if (
-                raw is None
-                or isinstance(raw, bool)
-                or (isinstance(raw, (int, float)) and not is_finite_number(raw))
-            ):
+            if not is_finite_number(raw):
                 return None
             return {"human_readable": human_count(raw), "raw_value": raw}
         return None

@@ -33,8 +33,7 @@
           "port": "Port",
           "api_key": "Clé API (clé principale, facultative si l'authentification est désactivée)",
           "use_https": "Utiliser HTTPS",
-          "verify_ssl": "Vérifier le certificat SSL",
-          "chat_model": "Modèle de chat (vide = automatique)"
+          "verify_ssl": "Vérifier le certificat SSL"
         }
       }
     },

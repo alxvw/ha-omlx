@@ -51,6 +51,13 @@ def _install_stubs() -> None:
     aiohttp.ClientResponseError = ClientResponseError
     aiohttp.ClientTimeout = ClientTimeout
     aiohttp.ClientConnectionError = ClientConnectionError
+    http_exceptions = _stub_module("aiohttp.http_exceptions")
+
+    class LineTooLong(Exception):
+        pass
+
+    http_exceptions.LineTooLong = LineTooLong
+    aiohttp.http_exceptions = http_exceptions
 
     config_entries = _stub_module("homeassistant.config_entries")
 
@@ -159,6 +166,7 @@ def _install_stubs() -> None:
     probatio.to_openapi = _to_openapi
 
     llm_module = _stub_module("homeassistant.helpers.llm")
+    llm_module.LLM_API_ASSIST = "assist"
     llm_module.LLM_API_HOME_ASSISTANT = "homeassistant"
 
     @dataclass
@@ -199,7 +207,8 @@ def _install_stubs() -> None:
         agent_id: str
         tool_call_id: str
         tool_name: str
-        result: object
+        result: object = None
+        tool_result: object = None
 
     class ChatLog:
         pass
@@ -342,7 +351,7 @@ def _install_stubs() -> None:
 
     class DataUpdateCoordinator(Generic[data_t]):
         def __init__(self, *args: object, **kwargs: object) -> None:
-            pass
+            self.config_entry = kwargs.get("config_entry")
 
     class UpdateFailed(Exception):
         pass
@@ -423,8 +432,10 @@ class ParseHostPortTests(unittest.TestCase):
             "http://[::1]:9000/x": ("::1", 9000),
             "http://[::1": ("", None),
             "http://h:99999": ("h", None),
+            "https://host:0": ("host", None),
             "host:99999": ("host", None),
             "host:abc": ("host", None),
+            "host:²": ("host", None),
             "host:": ("host", None),
             ":8000": ("", 8000),
             "host:0": ("host", None),
@@ -462,6 +473,8 @@ class NormalizeIntervalTests(unittest.TestCase):
         for value, expected in cases:
             with self.subTest(value=value):
                 self.assertEqual(normalize_interval(value), expected)
+        self.assertEqual(normalize_interval("abc", 5), 5)
+        self.assertEqual(normalize_interval(None, 5), 5)
 
 
 class HumanBytesTests(unittest.TestCase):
@@ -618,6 +631,7 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         coord._consecutive_failures = 0
         coord._failure_since = None
         coord._post_grace_failures = 0
+        coord._update_lock = asyncio.Lock()
         coord.update_interval = timedelta(seconds=15)
         return coord
 
@@ -638,6 +652,24 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         entry.options = {}
         coord = coord_module.OMLXDataUpdateCoordinator(object(), entry)
         self.assertEqual(coord.chat_model, "data-model")
+        self.assertIs(coord.config_entry, entry)
+
+    def test_legacy_entry_normalizes_host_port_and_scheme(self) -> None:
+        entry = types.SimpleNamespace(
+            entry_id="e1",
+            title="t",
+            data={
+                "host": "HTTPS://Proxy.Local:8443",
+                "port": 8000,
+                "api_key": "k",
+                "use_https": False,
+            },
+            options={},
+        )
+        coord = coord_module.OMLXDataUpdateCoordinator(object(), entry)
+        self.assertEqual(coord.host, "proxy.local")
+        self.assertEqual(coord.port, 8443)
+        self.assertTrue(coord.use_https)
 
     def test_initial_fetch_timestamps_are_due(self) -> None:
         # Regression: 0.0 sentinels look "recent" on a freshly booted host
@@ -777,6 +809,71 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         self.runtime_cache = {"disk_max_bytes": True, "total_size_bytes": 1}
         data = await coord._async_update_data()
         self.assertNotIn("ssd_cache_free_bytes", data)
+        self.runtime_cache = {"disk_max_bytes": 10**400, "total_size_bytes": 1}
+        data = await coord._async_update_data()
+        self.assertNotIn("ssd_cache_free_bytes", data)
+        self.runtime_cache = {"disk_max_bytes": 100, "total_size_bytes": 10**400}
+        data = await coord._async_update_data()
+        self.assertNotIn("ssd_cache_free_bytes", data)
+
+    async def test_concurrent_updates_are_serialized(self) -> None:
+        coord = self._make_coordinator()
+        active = 0
+        max_active = 0
+        orig_stats = coord_module.async_fetch_stats
+
+        async def slow_stats(hass, connection, scope="session"):
+            nonlocal active, max_active
+            if scope == "session":
+                active += 1
+                max_active = max(max_active, active)
+                await asyncio.sleep(0)
+                active -= 1
+            return {"active_models": {"models": []}}
+
+        coord_module.async_fetch_stats = slow_stats
+        self.addCleanup(
+            setattr, coord_module, "async_fetch_stats", orig_stats
+        )
+        await asyncio.gather(
+            coord._async_update_data(), coord._async_update_data()
+        )
+        self.assertEqual(max_active, 1)
+
+    async def test_malformed_loaded_models_not_counted(self) -> None:
+        coord = self._make_coordinator()
+        self.session_models = [{}, {"id": ""}, {"id": "m1"}, "junk"]
+        data = await coord._async_update_data()
+        self.assertEqual(data["loaded_models_count"], 1)
+        self.assertTrue(coord._models_loaded)
+
+    async def test_settings_payload_is_whitelisted(self) -> None:
+        coord = self._make_coordinator()
+        self.json_modes["settings"] = "ok"
+        coord._store_settings(
+            {
+                "scheduler": {"max_concurrent_requests": 4, "extra": 1},
+                "sampling": {"max_context_window": 8192, "other": 2},
+                "idle_timeout": {"idle_timeout_seconds": 300, "x": 3},
+                "secret": "must-not-be-stored",
+            },
+            time.monotonic(),
+        )
+        self.assertEqual(
+            coord._settings_data,
+            {
+                "scheduler": {"max_concurrent_requests": 4},
+                "sampling": {"max_context_window": 8192},
+                "idle_timeout": {"idle_timeout_seconds": 300},
+            },
+        )
+
+    async def test_device_auth_failure_raises(self) -> None:
+        auth_failed = sys.modules["homeassistant.exceptions"].ConfigEntryAuthFailed
+        coord = self._make_coordinator()
+        self.json_modes["device"] = "401"
+        with self.assertRaises(auth_failed):
+            await coord._async_update_data()
 
     async def test_phase_counts_derived(self) -> None:
         coord = self._make_coordinator()
@@ -1110,6 +1207,24 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
             self.calls, [("proxy.local", 8443, "k", True, True)]
         )
 
+    async def test_user_step_pasted_http_url_disables_https(self) -> None:
+        flow = self._make_flow()
+        result = await flow.async_step_user(
+            {
+                "host": "HTTP://Proxy.Local:8443",
+                "port": 8000,
+                "api_key": "k",
+                "use_https": True,
+            }
+        )
+        self.assertEqual(result["type"], "create_entry")
+        self.assertEqual(result["data"]["host"], "proxy.local")
+        self.assertEqual(result["data"]["port"], 8443)
+        self.assertFalse(result["data"]["use_https"])
+        self.assertEqual(
+            self.calls, [("proxy.local", 8443, "k", False, True)]
+        )
+
     async def test_user_step_defaults(self) -> None:
         flow = self._make_flow()
         result = await flow.async_step_user(
@@ -1261,6 +1376,20 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["type"], "form")
         self.assertEqual(self.calls, [])
 
+    async def test_reconfigure_pasted_port_overrides_stored_port(self) -> None:
+        flow = self._make_flow()
+        flow._get_entry().data["port"] = 9000
+        await flow.async_step_reconfigure(None)
+        result = await flow.async_step_reconfigure(
+            {"host": "new.local:8443", "port": 9000, "api_key": "k"}
+        )
+        self.assertEqual(result["type"], "update_abort")
+        self.assertEqual(result["data"]["host"], "new.local")
+        self.assertEqual(result["data"]["port"], 8443)
+        self.assertEqual(
+            self.calls, [("new.local", 8443, "k", False, True)]
+        )
+
     async def test_reauth_submit(self) -> None:
         flow = self._make_flow()
         result = await flow.async_step_reauth(dict(self.entry_data))
@@ -1271,6 +1400,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(
             any(getattr(key, "schema", key) == "chat_model" for key in schema)
         )
+        self.assertEqual(result["data_schema"]["suggested"]["api_key"], "")
         result = await flow.async_step_reauth_confirm(
             {"host": "192.168.1.70", "port": 8000, "api_key": "new"}
         )
@@ -1425,6 +1555,20 @@ class SensorEntityTests(unittest.TestCase):
             "device_memory", {"device_info": {"memory_gb": 10**400}}
         )
         self.assertIsNone(ent.native_value)
+        ent, _, _ = self._make(
+            "device_memory", {"device_info": {"memory_gb": 1e308}}
+        )
+        self.assertIsNone(ent.native_value)
+        self.assertIsNone(ent.extra_state_attributes)
+        ent, _, _ = self._make(
+            "total_requests", {"total_requests": {"bad": 1}}
+        )
+        self.assertIsNone(ent.native_value)
+        ent, _, _ = self._make(
+            "total_tokens_served", {"total_tokens_served": "123"}
+        )
+        self.assertIsNone(ent.native_value)
+        self.assertIsNone(ent.extra_state_attributes)
 
     def test_usage_and_settings_sensors(self) -> None:
         ent, _, _ = self._make(
@@ -1669,6 +1813,7 @@ class AsyncPostTests(unittest.IsolatedAsyncioTestCase):
         coord.verify_ssl = verify_ssl
         coord._alltime_fetched_at = time.monotonic()
         coord._models_fetched_at = time.monotonic()
+        coord._update_lock = asyncio.Lock()
         return coord
 
     async def test_post_success_ssl_kwarg(self) -> None:
@@ -1842,7 +1987,8 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
         result = await ent._async_handle_message(user_input, chat_log)
 
         self.assertEqual(result["speech"], "Done, the light is on.")
-        self.assertEqual(chat_log.provided[1], "homeassistant")
+        self.assertEqual(chat_log.provided[1], "assist")
+        self.assertTrue(ent._attr_supports_streaming)
         self.assertEqual(len(chat_calls), 2)
         first_tools = chat_calls[0][2]
         self.assertEqual(first_tools[0]["function"]["name"], "light.turn_on")
@@ -1952,6 +2098,23 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(messages[1], {"role": "user", "content": ""})
 
+    async def test_empty_image_attachment_is_skipped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "empty.png"
+            path.write_bytes(b"")
+            sent = types.SimpleNamespace(mime_type="image/png", path=path)
+            chat_log = types.SimpleNamespace(
+                content=[
+                    self.content_types.UserContent(
+                        content="empty", attachments=[sent]
+                    )
+                ]
+            )
+            messages = await self.conv._messages_from_chat_log(chat_log)
+        self.assertEqual(
+            messages[0]["content"], [{"type": "text", "text": "empty"}]
+        )
+
     async def test_no_model_available(self) -> None:
         class FakeCoordinator:
             def conversation_model(self):
@@ -2011,6 +2174,21 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tool["role"], "tool")
         self.assertEqual(tool["tool_call_id"], "call-1")
         self.assertEqual(json.loads(tool["content"]), {"state": "on"})
+
+    async def test_old_ha_tool_result_shape(self) -> None:
+        chat_log = types.SimpleNamespace(
+            content=[
+                self.content_types.ToolResultContent(
+                    agent_id="a1",
+                    tool_call_id="call-1",
+                    tool_name="light.turn_on",
+                    tool_result={"state": "on"},
+                )
+            ]
+        )
+        messages = await self.conv._messages_from_chat_log(chat_log)
+        self.assertEqual(messages[0]["role"], "tool")
+        self.assertEqual(json.loads(messages[0]["content"]), {"state": "on"})
 
     async def test_converse_error_returns_error_result(self) -> None:
         class FakeCoordinator:
@@ -2091,8 +2269,12 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
             extra_system_prompt=None,
             as_llm_context=lambda domain: ("ctx", domain),
         )
-        await ent._async_handle_message(user_input, chat_log)
+        error = sys.modules["homeassistant.exceptions"].HomeAssistantError
+        with self.assertRaises(error) as ctx:
+            await ent._async_handle_message(user_input, chat_log)
+        self.assertIn("maximum tool iterations", str(ctx.exception))
         self.assertEqual(len(calls), self.conv.MAX_TOOL_ITERATIONS)
+        self.assertEqual(calls[-1][2], [])
 
     def test_format_tool_description_optional(self) -> None:
         formatted = self.conv._format_tool(
@@ -2184,6 +2366,10 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
                 return self
 
             async def __anext__(self):
+                if test_case.mode == "line_too_long":
+                    raise sys.modules["aiohttp.http_exceptions"].LineTooLong(
+                        "too long"
+                    )
                 if test_case.lines:
                     return test_case.lines.pop(0)
                 raise StopAsyncIteration
@@ -2321,6 +2507,15 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
                 pass
         self.assertIn("Authentication failed", str(ctx.exception))
 
+    async def test_stream_line_too_long_error(self) -> None:
+        coord = self._make_coord()
+        self.mode = "line_too_long"
+        error = sys.modules["homeassistant.exceptions"].HomeAssistantError
+        with self.assertRaises(error) as ctx:
+            async for _ in coord.async_chat_stream("m1", [], []):
+                pass
+        self.assertIn("line too long", str(ctx.exception))
+
     async def test_stream_http_500_error(self) -> None:
         coord = self._make_coord()
         self.mode = "500"
@@ -2351,6 +2546,38 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [tc.tool_args for tc in tool_calls], [{"a": 1}, {"b": 2}]
         )
+
+    async def test_stream_duplicate_tool_ids_and_blank_args(self) -> None:
+        self.lines = [
+            b'data: {"choices":[{"delta":{"tool_calls":[{"id":"dup","function":{"name":"a","arguments":"   "}},{"id":"dup","function":{"name":"b","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n',
+            b"data: [DONE]\n",
+        ]
+        coord = self._make_coord()
+        deltas = [
+            delta
+            async for delta in coord.async_chat_stream("m1", [], [])
+        ]
+        tool_calls = [tc for d in deltas for tc in d.get("tool_calls") or []]
+        self.assertEqual([tc.id for tc in tool_calls], ["dup", "generated-id"])
+        self.assertEqual(
+            [tc.tool_name for tc in tool_calls], ["a", "b"]
+        )
+        self.assertEqual(tool_calls[0].tool_args, {})
+
+    async def test_stream_error_payload_raises(self) -> None:
+        self.lines = [b'data: {"error":{"message":"server exploded"}}\n']
+        coord = self._make_coord()
+        error = sys.modules["homeassistant.exceptions"].HomeAssistantError
+        with self.assertRaises(error) as ctx:
+            async for _ in coord.async_chat_stream("m1", [], []):
+                pass
+        self.assertIn("server exploded", str(ctx.exception))
+
+    async def test_timeout_error_message(self) -> None:
+        message = coord_module._request_error_message(
+            TimeoutError(), "oMLX chat failed"
+        )
+        self.assertIn("did not respond", message)
 
     async def test_stream_invalid_tool_arguments(self) -> None:
         self.lines = [
@@ -2761,6 +2988,36 @@ class IntegrationInitTests(unittest.IsolatedAsyncioTestCase):
             set(self.init.PLATFORMS),
             {"sensor", "number", "button", "conversation", "select"},
         )
+
+    async def test_setup_forward_failure_cleans_up_coordinator(self) -> None:
+        shutdown: list[int] = []
+
+        class FakeCoordinator:
+            def __init__(self, hass, entry):
+                pass
+
+            async def async_config_entry_first_refresh(self):
+                pass
+
+            async def async_shutdown(self):
+                shutdown.append(1)
+
+        orig = self.init.OMLXDataUpdateCoordinator
+        self.init.OMLXDataUpdateCoordinator = FakeCoordinator
+        self.addCleanup(
+            setattr, self.init, "OMLXDataUpdateCoordinator", orig
+        )
+        hass = self._fake_hass()
+
+        async def fail_forward(entry, platforms):
+            raise RuntimeError("platform failed")
+
+        hass.config_entries.async_forward_entry_setups = fail_forward
+        entry = types.SimpleNamespace(entry_id="e1")
+        with self.assertRaises(RuntimeError):
+            await self.init.async_setup_entry(hass, entry)
+        self.assertEqual(hass.data, {})
+        self.assertEqual(shutdown, [1])
 
     async def test_unload_last_entry_clears_domain_data(self) -> None:
         hass = self._fake_hass(unload_result=True)

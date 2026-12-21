@@ -44,8 +44,9 @@ MODELS_REFRESH_INTERVAL = 3600
 
 # While the server is unreachable: for the first
 # UNREACHABLE_GRACE_INTERVAL seconds, keep probing at the configured
-# interval (but at most every UNREACHABLE_PROBE_INTERVAL seconds); after
-# that, double the probe interval per failure up to the cap below.
+# interval (but no faster than once per UNREACHABLE_PROBE_INTERVAL
+# seconds); after that, double the probe interval per failure up to the
+# cap below.
 UNREACHABLE_GRACE_INTERVAL = 300
 UNREACHABLE_PROBE_INTERVAL = 15
 UNREACHABLE_MAX_PROBE_INTERVAL = 1800

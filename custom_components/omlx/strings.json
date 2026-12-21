@@ -33,8 +33,7 @@
           "port": "Port",
           "api_key": "API key (main key, optional if auth is disabled)",
           "use_https": "Use HTTPS",
-          "verify_ssl": "Verify SSL certificate",
-          "chat_model": "Chat model (blank = auto)"
+          "verify_ssl": "Verify SSL certificate"
         }
       }
     },

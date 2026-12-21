@@ -29,6 +29,7 @@ hacs.json         Marketplace metadata (filename retained for compatibility)
 tests/test_helpers.py   committed unit tests (stdlib unittest + HA stubs)
 .github/workflows/      lint.yml, hassfest.yml, marketplace.yml
 LICENSE           GPL-3.0 text; oMLX icon remains upstream Apache-2.0
+LICENSES/         Apache-2.0 text + NOTICE attribution for the oMLX icon
 README.md         user docs (keep accurate; no emojis)
 ```
 
@@ -40,8 +41,10 @@ README.md         user docs (keep accurate; no emojis)
   `owner_hash` before storing — it must never reach entities/diagnostics).
   Due fetches run concurrently via `asyncio.gather(return_exceptions=True)`;
   classify results per endpoint: session failure fails the update, all-time
-  failure keeps stale data (or fails if none), device/models failures are
-  swallowed (debug log), cancellation always propagates.
+  failure keeps stale data (or fails if none), non-auth device/models/usage/
+  settings failures are swallowed (debug log), 401/403 raises reauth,
+  cancellation always propagates. Polls are serialized with an asyncio lock
+  so button actions and in-flight polls cannot overwrite each other.
 - **Dual poll intervals:** effective interval is the *loaded* value (default
   5 s) while `active_models.models` is non-empty, else the *idle* value
   (default 15 s). Both are number entities persisted in entry options.
@@ -66,7 +69,8 @@ README.md         user docs (keep accurate; no emojis)
   `user_input` on the first call while newer HA passes `None` — do not
   simplify that away. Reauth follows core's `reauth -> reauth_confirm`
   pattern. Host fields accept names, IPs, URLs, and `host:port` (pasted port
-  wins only over the untouched default).
+  wins only when the Port field was left untouched: setup default or the
+  stored/suggested port on Reconfigure and reauth; pasted URL scheme wins).
 
 ## oMLX API surface used (main API key as Bearer; sub-keys get 401)
 

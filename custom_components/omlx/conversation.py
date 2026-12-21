@@ -36,9 +36,9 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 try:
-    from homeassistant.helpers.llm import LLM_API_HOME_ASSISTANT
-except ImportError:  # HA versions before the built-in LLM API id rename
-    from homeassistant.helpers.llm import LLM_API_ASSIST as LLM_API_HOME_ASSISTANT
+    from homeassistant.helpers.llm import LLM_API_ASSIST as LLM_API_HA
+except ImportError:  # HA builds that only expose the new API id
+    from homeassistant.helpers.llm import LLM_API_HOME_ASSISTANT as LLM_API_HA
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
@@ -81,12 +81,16 @@ def _format_tool(tool, custom_serializer) -> dict[str, Any]:
 
 
 def _read_attachment(path: Any) -> bytes | None:
-    """Read an attachment, refusing images above the size cap."""
+    """Read an attachment, refusing images above the size cap or empty files."""
     stat = getattr(path, "stat", None)
     if stat is not None and stat().st_size > MAX_ATTACHMENT_BYTES:
         _LOGGER.debug("Skipping oversized image attachment: %s", path)
         return None
-    return path.read_bytes()
+    data = path.read_bytes()
+    if not data:
+        _LOGGER.debug("Skipping empty image attachment: %s", path)
+        return None
+    return data
 
 
 async def _user_message(
@@ -134,6 +138,14 @@ async def _user_message(
     return {"role": "user", "content": parts or content.content}
 
 
+def _tool_result_data(content: ToolResultContent) -> Any:
+    """Read tool result payload across old and new HA ToolResultContent shapes."""
+    result = getattr(content, "result", None)
+    if result is not None:
+        return getattr(result, "data", result)
+    return getattr(content, "tool_result", {})
+
+
 async def _messages_from_chat_log(
     chat_log: ChatLog,
     attachment_cache: dict[int, dict[str, Any] | None] | None = None,
@@ -146,7 +158,9 @@ async def _messages_from_chat_log(
                 {
                     "role": "tool",
                     "tool_call_id": content.tool_call_id,
-                    "content": json.dumps(content.result.data, default=str),
+                    "content": json.dumps(
+                        _tool_result_data(content), default=str
+                    ),
                 }
             )
         elif isinstance(content, AssistantContent):
@@ -188,6 +202,7 @@ class OMLXConversationEntity(CoordinatorEntity, ConversationEntity):
     _attr_has_entity_name = True
     _attr_name = "Conversation"
     _attr_supported_features = ConversationEntityFeature.CONTROL
+    _attr_supports_streaming = True
 
     def __init__(
         self, coordinator: OMLXDataUpdateCoordinator, entry: ConfigEntry
@@ -222,7 +237,7 @@ class OMLXConversationEntity(CoordinatorEntity, ConversationEntity):
         try:
             await chat_log.async_provide_llm_data(
                 user_input.as_llm_context(DOMAIN),
-                LLM_API_HOME_ASSISTANT,
+                LLM_API_HA,
                 None,
                 user_input.extra_system_prompt,
             )
@@ -246,11 +261,14 @@ class OMLXConversationEntity(CoordinatorEntity, ConversationEntity):
         )
 
         attachment_cache: dict[int, dict[str, Any] | None] = {}
-        for _ in range(MAX_TOOL_ITERATIONS):
+        for iteration in range(MAX_TOOL_ITERATIONS):
+            # Last round: stop offering tools so the model answers with the
+            # results gathered so far instead of triggering another turn.
+            round_tools = tools if iteration < MAX_TOOL_ITERATIONS - 1 else []
             stream = self.coordinator.async_chat_stream(
                 model,
                 await _messages_from_chat_log(chat_log, attachment_cache),
-                tools,
+                round_tools,
             )
             async with aclosing(stream):
                 async for _ in chat_log.async_add_delta_content_stream(
@@ -259,5 +277,7 @@ class OMLXConversationEntity(CoordinatorEntity, ConversationEntity):
                     pass
             if not chat_log.unresponded_tool_results:
                 break
+        if chat_log.unresponded_tool_results:
+            raise HomeAssistantError("Model exceeded maximum tool iterations")
 
         return conversation.async_get_result_from_chat_log(user_input, chat_log)

@@ -13,6 +13,7 @@ from typing import Any, NamedTuple, NoReturn
 from urllib.parse import urlsplit
 
 import aiohttp
+from aiohttp.http_exceptions import LineTooLong
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
@@ -35,6 +36,7 @@ from .const import (
     CONF_USE_HTTPS,
     CONF_VERIFY_SSL,
     DEFAULT_LOADED_UPDATE_INTERVAL,
+    DEFAULT_PORT,
     DEFAULT_UPDATE_INTERVAL,
     DEVICE_INFO_PATH,
     DOMAIN,
@@ -66,9 +68,13 @@ def parse_host_port(value: str) -> tuple[str, int | None]:
         except ValueError:
             return "", None
         try:
-            return hostname, parsed.port
+            parsed_port = parsed.port
         except ValueError:
             return hostname, None
+        return (
+            hostname,
+            _parse_port(str(parsed_port)) if parsed_port is not None else None,
+        )
 
     value = value.split("/", 1)[0]
     if value.startswith("[") and "]" in value:
@@ -83,10 +89,26 @@ def parse_host_port(value: str) -> tuple[str, int | None]:
 
 def _parse_port(port: str) -> int | None:
     """Return port if it is a usable TCP port, else None."""
-    if not port.isdigit() or len(port) > len(str(MAX_TCP_PORT)):
+    if not port.isascii() or not port.isdigit() or len(port) > len(str(MAX_TCP_PORT)):
         return None
     value = int(port)
     return value if MIN_TCP_PORT <= value <= MAX_TCP_PORT else None
+
+
+def normalize_host_settings(
+    raw_host: Any,
+    port: Any,
+    use_https: bool,
+    port_baseline: Any = DEFAULT_PORT,
+) -> tuple[str, Any, bool]:
+    """Normalize a host field and resolve pasted URL scheme/port rules."""
+    raw = str(raw_host).strip()
+    host, url_port = parse_host_port(raw)
+    if url_port is not None and port == port_baseline:
+        port = url_port
+    if "://" in raw:
+        use_https = raw.lower().startswith("https://")
+    return host, port, use_https
 
 
 def base_url(host: str, port: int, use_https: bool = False) -> str:
@@ -132,6 +154,7 @@ async def async_fetch_json(
         url,
         headers=headers,
         timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
+        allow_redirects=False,
         **ssl_kwargs,
     ) as response:
         response.raise_for_status()
@@ -206,36 +229,41 @@ def human_count(value: Any) -> Any:
     return f"{value:.0f}"
 
 
-def normalize_interval(value: Any) -> int:
+def normalize_interval(
+    value: Any, default: int = DEFAULT_UPDATE_INTERVAL
+) -> int:
     """Clamp a stored or entered interval to the supported range."""
     if isinstance(value, bool):
-        return DEFAULT_UPDATE_INTERVAL
+        return default
     try:
         seconds = int(value)
     except (TypeError, ValueError, OverflowError):
-        return DEFAULT_UPDATE_INTERVAL
+        return default
     return min(MAX_UPDATE_INTERVAL, max(MIN_UPDATE_INTERVAL, seconds))
 
 
 def _tool_inputs(fragments: dict[int, dict[str, Any]]) -> list[ToolInput]:
     """Assemble complete ToolInput objects from streamed fragments."""
     tool_inputs: list[ToolInput] = []
+    seen_ids: set[str] = set()
     for index in sorted(fragments):
         fragment = fragments[index]
         try:
             if not isinstance(fragment["name"], str) or not fragment["name"]:
                 raise TypeError("tool call has no name")
-            arguments = json.loads(fragment["arguments"] or "{}")
+            arguments = json.loads((fragment["arguments"] or "").strip() or "{}")
             if not isinstance(arguments, dict):
                 raise TypeError("tool arguments are not an object")
             kwargs: dict[str, Any] = {
                 "tool_name": fragment["name"],
                 "tool_args": arguments,
             }
-            if fragment["id"]:
-                kwargs["id"] = fragment["id"]
+            tool_id = fragment["id"]
+            if tool_id and tool_id not in seen_ids:
+                seen_ids.add(tool_id)
+                kwargs["id"] = tool_id
             tool_inputs.append(ToolInput(**kwargs))
-        except (TypeError, ValueError) as err:
+        except (TypeError, ValueError, RecursionError) as err:
             raise HomeAssistantError(
                 "Model returned an invalid tool call"
             ) from err
@@ -248,14 +276,14 @@ def _accumulate_tool_fragments(
     """Merge one delta's tool-call fragments into the accumulator."""
     if not isinstance(raw_calls, list):
         return
-    for raw_call in raw_calls:
+    for position, raw_call in enumerate(raw_calls):
         if not isinstance(raw_call, dict):
             continue
-        raw_index = raw_call.get("index", 0)
+        raw_index = raw_call.get("index", position)
         index = (
             raw_index
             if isinstance(raw_index, int) and not isinstance(raw_index, bool)
-            else 0
+            else position
         )
         fragment = fragments.setdefault(
             index,
@@ -279,8 +307,12 @@ def _delta_from_chunk(data_str: bytes) -> tuple[dict[str, Any], Any] | None:
     """Parse one SSE data payload into (delta, finish_reason), or None to skip."""
     try:
         chunk = json.loads(data_str)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
+    if isinstance(chunk, dict) and "error" in chunk:
+        error = chunk["error"]
+        detail = error.get("message") if isinstance(error, dict) else error
+        raise HomeAssistantError(f"oMLX chat failed: {detail}")
     choices = chunk.get("choices") if isinstance(chunk, dict) else None
     if not isinstance(choices, list) or not choices:
         return None
@@ -299,6 +331,8 @@ def _request_error_message(err: BaseException, failure_prefix: str) -> str:
         if err.status in (401, 403):
             return "Authentication failed; check the oMLX API key"
         return f"{failure_prefix} (HTTP {err.status})"
+    if isinstance(err, TimeoutError):
+        return "The oMLX server did not respond in time"
     return "Could not reach the oMLX server"
 
 
@@ -309,12 +343,15 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Initialize the coordinator for a config entry."""
         # Normalize at startup so entries stored by older versions with a
         # pasted "host:port" or bracketed IPv6 host still connect.
-        self.host: str = parse_host_port(entry.data[CONF_HOST])[0]
-        self.port: int = entry.data[CONF_PORT]
+        raw_host = str(entry.data[CONF_HOST]).strip()
+        self.host, self.port, self.use_https = normalize_host_settings(
+            raw_host,
+            entry.data[CONF_PORT],
+            bool(entry.data.get(CONF_USE_HTTPS, False)),
+        )
         self.api_key: str = entry.data.get(CONF_API_KEY, "")
-        self.use_https: bool = bool(entry.data.get(CONF_USE_HTTPS, False))
         self.verify_ssl: bool = bool(entry.data.get(CONF_VERIFY_SSL, True))
-        # Options (set via the Chat model text entity) win over the
+        # Options (set via the Chat model select entity) win over the
         # reconfigure-time data value; blank in both means automatic.
         self.chat_model: str = str(
             entry.options.get(
@@ -349,12 +386,14 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._loaded_interval = normalize_interval(
             entry.options.get(
                 CONF_LOADED_UPDATE_INTERVAL, DEFAULT_LOADED_UPDATE_INTERVAL
-            )
+            ),
+            DEFAULT_LOADED_UPDATE_INTERVAL,
         )
         self._models_loaded = False
         self._consecutive_failures = 0
         self._failure_since: float | None = None
         self._post_grace_failures = 0
+        self._update_lock = asyncio.Lock()
 
         self.device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
@@ -371,6 +410,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             name=f"{DOMAIN} {self.host}:{self.port}",
             update_interval=timedelta(seconds=self._idle_interval),
             always_update=False,
+            config_entry=entry,
         )
 
     def _current_interval(self) -> int:
@@ -378,6 +418,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._loaded_interval if self._models_loaded else self._idle_interval
 
     def _reset_failure_state(self) -> None:
+        """Clear failure counters and outage grace state."""
         self._consecutive_failures = 0
         self._failure_since = None
         self._post_grace_failures = 0
@@ -405,6 +446,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 url,
                 headers=headers,
                 timeout=aiohttp.ClientTimeout(total=ACTION_TIMEOUT),
+                allow_redirects=False,
                 **ssl_kwargs,
             ) as response:
                 response.raise_for_status()
@@ -415,8 +457,11 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # Actions change throttled data (cleared counters, rescanned
         # models); force those endpoints to refetch on the next refresh.
-        self._alltime_fetched_at = float("-inf")
-        self._models_fetched_at = float("-inf")
+        # Serialize the invalidation after any in-flight poll so that poll
+        # cannot write its pre-action timestamps over this reset.
+        async with self._update_lock:
+            self._alltime_fetched_at = float("-inf")
+            self._models_fetched_at = float("-inf")
 
     def _loaded_model_ids(self) -> list[str]:
         """Ids of loaded models from the latest stats payload, in order."""
@@ -482,6 +527,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 json=payload,
                 headers=headers,
                 timeout=aiohttp.ClientTimeout(total=CHAT_TIMEOUT),
+                allow_redirects=False,
                 **ssl_kwargs,
             ) as response:
                 response.raise_for_status()
@@ -508,6 +554,8 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         fragments.clear()
                 if fragments:
                     yield {"tool_calls": _tool_inputs(fragments)}
+        except LineTooLong as err:
+            raise HomeAssistantError("oMLX chat response line too long") from err
         except (aiohttp.ClientError, TimeoutError) as err:
             raise HomeAssistantError(
                 _request_error_message(err, "oMLX chat failed")
@@ -544,14 +592,19 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             backoff,
         )
 
-    def _raise_fetch_error(self, err: BaseException) -> NoReturn:
-        """Map a session fetch failure to the proper exception."""
-        if isinstance(err, asyncio.CancelledError):
-            raise err
+    @staticmethod
+    def _raise_if_auth_failed(err: BaseException) -> None:
+        """Raise ConfigEntryAuthFailed for HTTP 401/403 responses."""
         if isinstance(err, aiohttp.ClientResponseError) and err.status in (401, 403):
             raise ConfigEntryAuthFailed(
                 "Authentication failed; check the oMLX API key"
             ) from err
+
+    def _raise_fetch_error(self, err: BaseException) -> NoReturn:
+        """Map a session fetch failure to the proper exception."""
+        if isinstance(err, asyncio.CancelledError):
+            raise err
+        self._raise_if_auth_failed(err)
         self._record_failure()
         raise UpdateFailed(f"Error fetching oMLX stats: {err}") from err
 
@@ -564,6 +617,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False
         if isinstance(result, asyncio.CancelledError):
             raise result
+        self._raise_if_auth_failed(result)
         _LOGGER.debug("%s fetch failed: %s", label, result)
         return True
 
@@ -572,12 +626,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if isinstance(result, BaseException):
             if isinstance(result, asyncio.CancelledError):
                 raise result
-            if isinstance(result, aiohttp.ClientResponseError) and (
-                result.status in (401, 403)
-            ):
-                raise ConfigEntryAuthFailed(
-                    "Authentication failed; check the oMLX API key"
-                ) from result
+            self._raise_if_auth_failed(result)
             if self._alltime_data is None:
                 self._record_failure()
                 raise UpdateFailed(
@@ -625,6 +674,9 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for model in models_list:
                 if not isinstance(model, dict):
                     continue
+                model_id = model.get("id")
+                if not isinstance(model_id, str) or not model_id:
+                    continue
                 loaded_models += 1
                 phase_list = model.get("prefilling")
                 if isinstance(phase_list, list):
@@ -648,7 +700,17 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _store_settings(self, result: Any, now: float) -> None:
         """Store global settings, keeping previous data on failure."""
         if not self._fetch_failed("Settings", result):
-            self._settings_data = result
+            # Keep only the documented read-only fields.
+            filtered: dict[str, Any] = {}
+            for section, key in (
+                ("scheduler", "max_concurrent_requests"),
+                ("sampling", "max_context_window"),
+                ("idle_timeout", "idle_timeout_seconds"),
+            ):
+                section_data = result.get(section)
+                if isinstance(section_data, dict) and key in section_data:
+                    filtered.setdefault(section, {})[key] = section_data[key]
+            self._settings_data = filtered
         self._settings_fetched_at = now
 
     @staticmethod
@@ -658,14 +720,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if isinstance(runtime_cache, dict):
             disk_max = runtime_cache.get("disk_max_bytes")
             total_size = runtime_cache.get("total_size_bytes")
-            if (
-                isinstance(disk_max, (int, float))
-                and not isinstance(disk_max, bool)
-                and math.isfinite(disk_max)
-                and isinstance(total_size, (int, float))
-                and not isinstance(total_size, bool)
-                and math.isfinite(total_size)
-            ):
+            if is_finite_number(disk_max) and is_finite_number(total_size):
                 data["ssd_cache_free_bytes"] = max(0, disk_max - total_size)
 
     async def _async_update_data(self) -> dict[str, Any]:
@@ -677,8 +732,12 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         hardware) is fetched once. Due fetches run concurrently with the
         session fetch so a slow endpoint cannot stack timeouts serially.
         A transient all-time failure keeps the previous data instead of
-        failing the whole update.
+        failing the whole update. Concurrent polls are serialized.
         """
+        async with self._update_lock:
+            return await self._async_update_data_locked()
+
+    async def _async_update_data_locked(self) -> dict[str, Any]:
         now = time.monotonic()
         alltime_due = (
             self._alltime_data is None
@@ -725,14 +784,13 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._raise_fetch_error(session_result)
         data = session_result
 
-        if alltime_due:
-            self._store_alltime(by_label["alltime"], now)
+        self._derive_loaded_and_phases(data)
         if device_due:
             self._store_device_info(by_label["device"], now)
         if models_due:
             self._store_models(by_label["models"], now)
-
-        self._derive_loaded_and_phases(data)
+        if alltime_due:
+            self._store_alltime(by_label["alltime"], now)
 
         # Today's usage aggregates and read-only settings: same 5-minute
         # cadence as all-time stats; failures keep previous data.

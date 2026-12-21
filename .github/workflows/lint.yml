@@ -9,9 +9,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -22,7 +26,7 @@ jobs:
       - name: Lint
         run: ruff check custom_components tests
       - name: Compile
-        run: python -m compileall -q custom_components
+        run: python -m compileall -q custom_components tests
       - name: Validate JSON
         run: |
           for f in $(find . -name '*.json' -not -path './.git/*'); do
@@ -30,5 +34,23 @@ jobs:
           done
       - name: Check strings match English translations
         run: python -c "import json,pathlib; assert json.loads(pathlib.Path('custom_components/omlx/strings.json').read_text()) == json.loads(pathlib.Path('custom_components/omlx/translations/en.json').read_text()), 'translations/en.json differs from strings.json'"
+      - name: Check locale key parity
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          root = pathlib.Path('custom_components/omlx')
+          base = json.loads((root / 'translations/en.json').read_text())
+          def keys(d):
+              if not isinstance(d, dict):
+                  return set()
+              out = set()
+              for k, v in d.items():
+                  out.add(k)
+                  out |= keys(v)
+              return out
+          base_keys = keys(base)
+          for f in sorted((root / 'translations').glob('*.json')):
+              assert keys(json.loads(f.read_text())) == base_keys, f'locale keys differ: {f.name}'
+          PY
       - name: Unit tests
         run: python -m unittest discover -s tests
