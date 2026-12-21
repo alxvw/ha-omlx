@@ -118,8 +118,7 @@ One device per configured server.
   loaded model count; model memory used and limit; memory-pressure
   values and level; SSD/hot cache sizes, limits, and entry counts; SSD
   cache free space.
-- **Device info** (fetched once): chip name and variant, GPU cores,
-  total memory.
+- **Device info** (fetched once): chip name, GPU cores, total memory.
 - **Discovered models**: count of models on disk (refreshed hourly — the
   models endpoint returns a large payload and the set changes rarely).
 - **Today's usage** (refreshed every 5 minutes): requests,

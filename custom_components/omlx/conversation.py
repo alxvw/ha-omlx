@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
+from contextlib import aclosing
 from typing import Any, Literal
 
 try:
@@ -43,7 +45,10 @@ from .const import DOMAIN
 from .coordinator import OMLXDataUpdateCoordinator
 
 MAX_TOOL_ITERATIONS = 5
+MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 _UNSUPPORTED_SCHEMA_KEYS = {"oneOf", "anyOf", "allOf", "enum", "not"}
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _tool_schema(parameters, custom_serializer) -> dict[str, Any]:
@@ -75,6 +80,15 @@ def _format_tool(tool, custom_serializer) -> dict[str, Any]:
     return {"type": "function", "function": function}
 
 
+def _read_attachment(path: Any) -> bytes | None:
+    """Read an attachment, refusing images above the size cap."""
+    stat = getattr(path, "stat", None)
+    if stat is not None and stat().st_size > MAX_ATTACHMENT_BYTES:
+        _LOGGER.debug("Skipping oversized image attachment: %s", path)
+        return None
+    return path.read_bytes()
+
+
 async def _user_message(
     content: UserContent,
     attachment_cache: dict[int, dict[str, Any] | None] | None,
@@ -96,19 +110,23 @@ async def _user_message(
             part = attachment_cache[cache_key]
         else:
             try:
-                data = await asyncio.to_thread(attachment.path.read_bytes)
+                data = await asyncio.to_thread(_read_attachment, attachment.path)
             except OSError:
                 part = None
             else:
-                part = {
-                    "type": "image_url",
-                    "image_url": {
-                        "url": (
-                            f"data:{attachment.mime_type};base64,"
-                            f"{base64.b64encode(data).decode()}"
-                        )
-                    },
-                }
+                part = (
+                    None
+                    if data is None
+                    else {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": (
+                                f"data:{attachment.mime_type};base64,"
+                                f"{base64.b64encode(data).decode()}"
+                            ),
+                        },
+                    }
+                )
             if attachment_cache is not None:
                 attachment_cache[cache_key] = part
         if part is not None:
@@ -234,10 +252,11 @@ class OMLXConversationEntity(CoordinatorEntity, ConversationEntity):
                 await _messages_from_chat_log(chat_log, attachment_cache),
                 tools,
             )
-            async for _ in chat_log.async_add_delta_content_stream(
-                self.entity_id, stream
-            ):
-                pass
+            async with aclosing(stream):
+                async for _ in chat_log.async_add_delta_content_stream(
+                    self.entity_id, stream
+                ):
+                    pass
             if not chat_log.unresponded_tool_results:
                 break
 

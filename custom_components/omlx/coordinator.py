@@ -62,7 +62,7 @@ def parse_host_port(value: str) -> tuple[str, int | None]:
     if "://" in value:
         try:
             parsed = urlsplit(value)
-            hostname = parsed.hostname or ""
+            hostname = (parsed.hostname or "").lower()
         except ValueError:
             return "", None
         try:
@@ -74,11 +74,11 @@ def parse_host_port(value: str) -> tuple[str, int | None]:
     if value.startswith("[") and "]" in value:
         host, _, rest = value[1:].partition("]")
         port = rest[1:] if rest.startswith(":") else ""
-        return host, _parse_port(port)
+        return host.lower(), _parse_port(port)
     if value.count(":") == 1:
         host, _, port = value.partition(":")
-        return host, _parse_port(port)
-    return value, None
+        return host.lower(), _parse_port(port)
+    return value.lower(), None
 
 
 def _parse_port(port: str) -> int | None:
@@ -161,11 +161,24 @@ def value_at(data: dict[str, Any], path: str) -> Any:
     return value
 
 
+def is_finite_number(value: Any) -> bool:
+    """Return True for finite int/float values (bools excluded, no overflow)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def human_bytes(value: Any) -> Any:
     """Format a byte count with the largest fitting binary unit."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return value
-    size = float(value)
+    try:
+        size = float(value)
+    except OverflowError:
+        return None
     if not math.isfinite(size):
         return None
     sign = "-" if size < 0 else ""
@@ -185,7 +198,7 @@ def human_count(value: Any) -> Any:
     """Abbreviate a large count with K, M or G."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return value
-    if not math.isfinite(value):
+    if not is_finite_number(value):
         return None
     for unit, size in (("G", 1_000_000_000), ("M", 1_000_000), ("K", 1_000)):
         if abs(value) >= size:

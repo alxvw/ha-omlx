@@ -133,5 +133,5 @@ workflows pass. Releases: `gh release create vX.Y.Z --target main` with
 the manifest version bumped to match, then watch the tag CI runs. Note the
 `gh` active account must be `alxvw` (owner) for pushes/releases to this repo.
 
-Minimum supported HA is 2024.6.0 (`hacs.json`); every HA API used here was
-verified against 2024.6 sources, with dev-branch spot-checks since.
+Minimum supported HA is 2025.9.0 (`hacs.json`); HA APIs used here target
+that release.

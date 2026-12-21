@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -23,6 +22,7 @@ from .coordinator import (
     OMLXDataUpdateCoordinator,
     human_bytes,
     human_count,
+    is_finite_number,
     value_at,
 )
 
@@ -520,13 +520,13 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
     def native_value(self) -> Any:
         """Return the value at this sensor's path."""
         value = value_at(self.coordinator.data or {}, self.entity_description.path)
-        # HA rejects non-finite numeric states; treat them as unknown.
-        if isinstance(value, float) and not math.isfinite(value):
-            return None
         # bool is an int subclass but never a valid measurement here.
         if isinstance(value, bool):
             return None
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if isinstance(value, (int, float)):
+            # HA rejects non-finite numeric states; treat them as unknown.
+            if not is_finite_number(value):
+                return None
             divisor = self._scale_divisor
             if divisor != 1:
                 return round(value / divisor, 6)
@@ -546,7 +546,7 @@ class OMLXSensor(CoordinatorEntity, SensorEntity):
             if (
                 raw is None
                 or isinstance(raw, bool)
-                or (isinstance(raw, float) and not math.isfinite(raw))
+                or (isinstance(raw, (int, float)) and not is_finite_number(raw))
             ):
                 return None
             return {"human_readable": human_count(raw), "raw_value": raw}

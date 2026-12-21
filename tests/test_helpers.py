@@ -434,6 +434,9 @@ class ParseHostPortTests(unittest.TestCase):
             "host:8000/path": ("host", 8000),
             "": ("", None),
             "  spaced.local  ": ("spaced.local", None),
+            "MyHost.LOCAL:8443": ("myhost.local", 8443),
+            "HTTPS://User@HOST:8443/x": ("host", 8443),
+            "[::A]:9000": ("::a", 9000),
         }
         for value, expected in cases.items():
             with self.subTest(value=value):
@@ -485,6 +488,7 @@ class HumanBytesTests(unittest.TestCase):
         self.assertEqual(human_bytes(True), True)
         self.assertIsNone(human_bytes(float("inf")))
         self.assertIsNone(human_bytes(float("nan")))
+        self.assertIsNone(human_bytes(10**400))
 
 
 class HumanCountTests(unittest.TestCase):
@@ -504,6 +508,7 @@ class HumanCountTests(unittest.TestCase):
         self.assertIsNone(human_count(float("inf")))
         self.assertIsNone(human_count(float("-inf")))
         self.assertIsNone(human_count(float("nan")))
+        self.assertIsNone(human_count(10**400))
 
 
 class BaseUrlTests(unittest.TestCase):
@@ -1092,6 +1097,19 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
             self.calls, [("proxy.local", 9000, "k", False, True)]
         )
 
+    async def test_user_step_pasted_https_url_infers_https(self) -> None:
+        flow = self._make_flow()
+        result = await flow.async_step_user(
+            {"host": "HTTPS://Proxy.Local:8443", "port": 8000, "api_key": "k"}
+        )
+        self.assertEqual(result["type"], "create_entry")
+        self.assertEqual(result["data"]["host"], "proxy.local")
+        self.assertEqual(result["data"]["port"], 8443)
+        self.assertTrue(result["data"]["use_https"])
+        self.assertEqual(
+            self.calls, [("proxy.local", 8443, "k", True, True)]
+        )
+
     async def test_user_step_defaults(self) -> None:
         flow = self._make_flow()
         result = await flow.async_step_user(
@@ -1248,12 +1266,28 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         result = await flow.async_step_reauth(dict(self.entry_data))
         self.assertEqual(result["type"], "form")
         self.assertEqual(result["step_id"], "reauth_confirm")
+        schema = result["data_schema"]["schema"]
+        schema = getattr(schema, "schema", schema)
+        self.assertFalse(
+            any(getattr(key, "schema", key) == "chat_model" for key in schema)
+        )
         result = await flow.async_step_reauth_confirm(
             {"host": "192.168.1.70", "port": 8000, "api_key": "new"}
         )
         self.assertEqual(result["type"], "update_abort")
+        self.assertEqual(result["reason"], "reauth_successful")
         self.assertEqual(result["data"]["api_key"], "new")
         self.assertTrue(result["data"]["verify_ssl"])
+
+    async def test_reauth_preserves_configured_chat_model(self) -> None:
+        flow = self._make_flow()
+        entry = flow._get_entry()
+        entry.data["chat_model"] = "data-model"
+        result = await flow.async_step_reauth_confirm(
+            {"host": "192.168.1.70", "port": 8000, "api_key": "new"}
+        )
+        self.assertEqual(result["data"]["chat_model"], "data-model")
+        self.assertNotIn("options", result)
 
     async def test_reauth_confirm_invalid_auth_shows_errors(self) -> None:
         self.fetch_error = sys.modules["aiohttp"].ClientResponseError(status=401)
@@ -1380,6 +1414,17 @@ class SensorEntityTests(unittest.TestCase):
         )
         self.assertIsNone(ent.native_value)
         self.assertIsNone(ent.extra_state_attributes)
+        ent, _, _ = self._make("total_requests", {"total_requests": 10**400})
+        self.assertIsNone(ent.native_value)
+        ent, _, _ = self._make(
+            "total_tokens_served", {"total_tokens_served": 10**400}
+        )
+        self.assertIsNone(ent.native_value)
+        self.assertIsNone(ent.extra_state_attributes)
+        ent, _, _ = self._make(
+            "device_memory", {"device_info": {"memory_gb": 10**400}}
+        )
+        self.assertIsNone(ent.native_value)
 
     def test_usage_and_settings_sensors(self) -> None:
         ent, _, _ = self._make(
@@ -1880,6 +1925,32 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(counting.reads, 1)
         await self.conv._messages_from_chat_log(chat_log)
         self.assertEqual(counting.reads, 2)
+
+    async def test_oversized_image_attachment_is_skipped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "big.png"
+            path.write_bytes(b"12345678")
+            sent = types.SimpleNamespace(mime_type="image/png", path=path)
+            chat_log = types.SimpleNamespace(
+                content=[
+                    self.content_types.UserContent(
+                        content="big", attachments=[sent]
+                    ),
+                    self.content_types.UserContent(
+                        content="", attachments=[sent]
+                    ),
+                ]
+            )
+            orig = self.conv.MAX_ATTACHMENT_BYTES
+            self.conv.MAX_ATTACHMENT_BYTES = 4
+            self.addCleanup(
+                setattr, self.conv, "MAX_ATTACHMENT_BYTES", orig
+            )
+            messages = await self.conv._messages_from_chat_log(chat_log)
+        self.assertEqual(
+            messages[0]["content"], [{"type": "text", "text": "big"}]
+        )
+        self.assertEqual(messages[1], {"role": "user", "content": ""})
 
     async def test_no_model_available(self) -> None:
         class FakeCoordinator:

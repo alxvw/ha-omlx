@@ -33,25 +33,32 @@ from .coordinator import _Connection, async_fetch_stats, parse_host_port
 
 _LOGGER = logging.getLogger(__name__)
 
-DATA_SCHEMA = vol.Schema(
+DATA_SCHEMA_DICT: dict[Any, Any] = {
+    vol.Required(CONF_HOST, default=DEFAULT_HOST): vol.All(str, vol.Length(min=1)),
+    vol.Required(CONF_PORT, default=DEFAULT_PORT): vol.All(
+        vol.Coerce(int), vol.Range(min=MIN_TCP_PORT, max=MAX_TCP_PORT)
+    ),
+    vol.Optional(CONF_API_KEY, default=""): TextSelector(
+        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+    ),
+    vol.Optional(CONF_USE_HTTPS, default=False): BooleanSelector(),
+    vol.Optional(CONF_VERIFY_SSL, default=True): BooleanSelector(),
+    vol.Optional(CONF_CHAT_MODEL, default=""): str,
+}
+DATA_SCHEMA = vol.Schema(DATA_SCHEMA_DICT)
+REAUTH_SCHEMA = vol.Schema(
     {
-        vol.Required(CONF_HOST, default=DEFAULT_HOST): vol.All(str, vol.Length(min=1)),
-        vol.Required(CONF_PORT, default=DEFAULT_PORT): vol.All(
-            vol.Coerce(int), vol.Range(min=MIN_TCP_PORT, max=MAX_TCP_PORT)
-        ),
-        vol.Optional(CONF_API_KEY, default=""): TextSelector(
-            TextSelectorConfig(type=TextSelectorType.PASSWORD)
-        ),
-        vol.Optional(CONF_USE_HTTPS, default=False): BooleanSelector(),
-        vol.Optional(CONF_VERIFY_SSL, default=True): BooleanSelector(),
-        vol.Optional(CONF_CHAT_MODEL, default=""): str,
+        key: value
+        for key, value in DATA_SCHEMA_DICT.items()
+        if getattr(key, "schema", key) != CONF_CHAT_MODEL
     }
 )
 
 
 def _connection_from_input(user_input: dict[str, Any]) -> _Connection:
     """Extract validated connection settings from submitted form data."""
-    host, url_port = parse_host_port(user_input[CONF_HOST])
+    raw_host = str(user_input[CONF_HOST]).strip()
+    host, url_port = parse_host_port(raw_host)
     port = user_input[CONF_PORT]
     if url_port is not None and port == DEFAULT_PORT:
         port = url_port
@@ -59,7 +66,10 @@ def _connection_from_input(user_input: dict[str, Any]) -> _Connection:
         host=host,
         port=port,
         api_key=str(user_input.get(CONF_API_KEY, "")).strip(),
-        use_https=bool(user_input.get(CONF_USE_HTTPS, False)),
+        use_https=(
+            bool(user_input.get(CONF_USE_HTTPS, False))
+            or raw_host.lower().startswith("https://")
+        ),
         verify_ssl=bool(user_input.get(CONF_VERIFY_SSL, True)),
         chat_model=str(user_input.get(CONF_CHAT_MODEL, "") or "").strip(),
     )
@@ -228,7 +238,12 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             suggested = user_input
-            connection = _connection_from_input(user_input)
+            # Chat model is managed via Reconfigure/options; reauth keeps it.
+            reauth_input = {
+                **user_input,
+                CONF_CHAT_MODEL: entry.data.get(CONF_CHAT_MODEL, ""),
+            }
+            connection = _connection_from_input(reauth_input)
             host, port = connection.host, connection.port
 
             if not host:
@@ -249,10 +264,11 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
                         unique_id=f"{host}:{port}",
                         title=f"{host}:{port}",
                         data=_entry_data(connection),
+                        reason="reauth_successful",
                     )
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=self.add_suggested_values_to_schema(DATA_SCHEMA, suggested),
+            data_schema=self.add_suggested_values_to_schema(REAUTH_SCHEMA, suggested),
             errors=errors,
         )
