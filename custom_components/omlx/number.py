@@ -112,5 +112,6 @@ class OMLXUpdateIntervalNumber(CoordinatorEntity, NumberEntity):
         )
         getattr(self.coordinator, self.entity_description.setter)(seconds)
         self._attr_native_value = seconds
+        self._last_signature = (seconds, self.coordinator.last_update_success)
         self.async_write_ha_state()
         await self.coordinator.async_request_refresh()

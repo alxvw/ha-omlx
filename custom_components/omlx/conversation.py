@@ -142,7 +142,14 @@ def _tool_result_data(content: ToolResultContent) -> Any:
     """Read tool result payload across old and new HA ToolResultContent shapes."""
     result = getattr(content, "result", None)
     if result is not None:
-        return getattr(result, "data", result)
+        data = getattr(result, "data", result)
+        if (
+            getattr(result, "error", False)
+            and isinstance(data, dict)
+            and "error" not in data
+        ):
+            return {**data, "error": True}
+        return data
     return getattr(content, "tool_result", {})
 
 

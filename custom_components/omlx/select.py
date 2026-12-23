@@ -79,4 +79,9 @@ class OMLXChatModelSelect(CoordinatorEntity, SelectEntity):
             options={**self._entry.options, CONF_CHAT_MODEL: cleaned},
         )
         self.coordinator.chat_model = cleaned
+        self._last_signature = (
+            self.coordinator.chat_model,
+            tuple(self.coordinator.chat_model_options()),
+            self.coordinator.last_update_success,
+        )
         self.async_write_ha_state()

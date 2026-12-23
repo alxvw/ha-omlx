@@ -257,7 +257,7 @@ class OMLXConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             port_baseline = suggested.get(CONF_PORT, DEFAULT_PORT)
-            suggested = user_input
+            suggested = {**user_input, CONF_API_KEY: ""}
             # Chat model is managed via Reconfigure/options; reauth keeps it.
             reauth_input = {
                 **user_input,

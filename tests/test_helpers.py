@@ -36,9 +36,20 @@ def _install_stubs() -> None:
         pass
 
     class ClientResponseError(ClientError):
-        def __init__(self, status: int = 0) -> None:
-            super().__init__(status)
+        def __init__(
+            self,
+            request_info=None,
+            history=(),
+            *,
+            status: int = 0,
+            message: str = "",
+            **kwargs: object,
+        ) -> None:
+            super().__init__(message or status)
+            self.request_info = request_info
+            self.history = history
             self.status = status
+            self.message = message
 
     class ClientTimeout:
         def __init__(self, total: float | None = None) -> None:
@@ -64,6 +75,11 @@ def _install_stubs() -> None:
     class ConfigEntry:
         pass
 
+    class AbortFlow(Exception):
+        def __init__(self, reason: str) -> None:
+            super().__init__(reason)
+            self.reason = reason
+
     class ConfigFlow:
         def __init_subclass__(cls, **kwargs: object) -> None:
             pass
@@ -78,13 +94,22 @@ def _install_stubs() -> None:
             return {"type": "create_entry", **kwargs}
 
         def async_update_reload_and_abort(self, entry, **kwargs: object) -> dict:
-            return {"type": "update_abort", "entry": entry.entry_id, **kwargs}
+            updates = getattr(self, "_updates", None)
+            if updates is None:
+                updates = []
+                self._updates = updates
+            updates.append((entry, kwargs))
+            return {"type": "abort", "reason": kwargs.get("reason")}
 
         async def async_set_unique_id(self, unique_id: str) -> None:
             self._unique_id = unique_id
 
         def _abort_if_unique_id_configured(self) -> None:
-            pass
+            existing = self.hass.config_entries.async_entry_for_domain_unique_id(
+                "omlx", self._unique_id
+            )
+            if existing is not None:
+                raise AbortFlow("already_configured")
 
         def add_suggested_values_to_schema(self, schema, suggested):
             return {"schema": schema, "suggested": suggested}
@@ -92,6 +117,7 @@ def _install_stubs() -> None:
     config_entries.ConfigEntry = ConfigEntry
     config_entries.ConfigFlow = ConfigFlow
     config_entries.ConfigFlowResult = dict
+    config_entries.AbortFlow = AbortFlow
 
     core = _stub_module("homeassistant.core")
     core.HomeAssistant = object
@@ -314,22 +340,17 @@ def _install_stubs() -> None:
 
     select_pkg = _stub_module("homeassistant.components.select")
 
-    class SelectMode:
-        DROPDOWN = "dropdown"
-
     @dataclass(frozen=True, kw_only=True)
     class SelectEntityDescription:
         key: str = ""
         name: str | None = None
         icon: str | None = None
-        mode: object = None
 
     class SelectEntity:
         pass
 
     select_pkg.SelectEntity = SelectEntity
     select_pkg.SelectEntityDescription = SelectEntityDescription
-    select_pkg.SelectMode = SelectMode
 
     entity_platform = _stub_module("homeassistant.helpers.entity_platform")
     entity_platform.AddEntitiesCallback = object
@@ -548,6 +569,13 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         self.stats_modes = {"session": "ok", "alltime": "ok"}
         self.usage_totals: object = {"requests": 3, "total_tokens": 45008437}
         self.models_value: object = [{"id": "m1"}, {"id": "m2"}, {"id": "m3"}, "junk"]
+        self.device_value: object = {
+            "chip_name": "M6",
+            "gpu_cores": 12,
+            "memory_gb": 16,
+            "owner_hash": "abc123",
+        }
+        self.settings_value: object = {"scheduler": {"max_concurrent_requests": 4}}
         self.json_modes = {
             "device": "ok",
             "models": "ok",
@@ -589,18 +617,13 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         self.calls.append(("json", path))
         if path == "/admin/api/device-info":
             self._maybe_raise(self.json_modes["device"])
-            return {
-                "chip_name": "M6",
-                "gpu_cores": 12,
-                "memory_gb": 16,
-                "owner_hash": "abc123",
-            }
+            return self.device_value
         if path == "/admin/api/usage?range=today":
             self._maybe_raise(self.json_modes["usage"])
             return {"totals": self.usage_totals}
         if path == "/admin/api/global-settings":
             self._maybe_raise(self.json_modes["settings"])
-            return {"scheduler": {"max_concurrent_requests": 4}}
+            return self.settings_value
         self._maybe_raise(self.json_modes["models"])
         return {"models": self.models_value}
 
@@ -731,6 +754,19 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         coord._settings_fetched_at = time.monotonic() - 301
         data = await coord._async_update_data()
         self.assertEqual(data["usage_today"]["requests"], 3)
+        self.assertEqual(
+            data["settings"]["scheduler"]["max_concurrent_requests"], 4
+        )
+
+    async def test_malformed_settings_keeps_previous(self) -> None:
+        coord = self._make_coordinator()
+        data = await coord._async_update_data()
+        self.assertEqual(
+            data["settings"]["scheduler"]["max_concurrent_requests"], 4
+        )
+        self.settings_value = {"unexpected": {"section": 1}}
+        coord._settings_fetched_at = time.monotonic() - 301
+        data = await coord._async_update_data()
         self.assertEqual(
             data["settings"]["scheduler"]["max_concurrent_requests"], 4
         )
@@ -1066,6 +1102,88 @@ class CoordinatorUpdateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls.count(device_call), 2)
         self.assertEqual(data["device_info"]["chip_name"], "M6")
 
+    async def test_empty_device_info_not_cached(self) -> None:
+        coord = self._make_coordinator()
+        self.device_value = {}
+        data = await coord._async_update_data()
+        self.assertIsNone(data["device_info"])
+        self.assertIsNone(coord._device_info_data)
+        self.calls.clear()
+        await coord._async_update_data()
+        self.assertNotIn(("json", "/admin/api/device-info"), self.calls)
+        self.device_value = {"chip_name": "M6"}
+        coord._device_info_fetched_at = time.monotonic() - 301
+        data = await coord._async_update_data()
+        self.assertEqual(data["device_info"], {"chip_name": "M6"})
+
+    async def test_session_failure_keeps_successful_throttled_results(self) -> None:
+        coord = self._make_coordinator()
+        self.stats_modes["session"] = "conn"
+        with self.assertRaises(coord_module.UpdateFailed):
+            await coord._async_update_data()
+        self.assertEqual(coord._alltime_data["scope"], "alltime")
+        self.assertEqual(coord._device_info_data["chip_name"], "M6")
+        self.assertEqual(coord._models_total, 3)
+        self.assertEqual(coord._usage_today_data["requests"], 3)
+        self.assertEqual(
+            coord._settings_data["scheduler"]["max_concurrent_requests"], 4
+        )
+        self.calls.clear()
+        with self.assertRaises(coord_module.UpdateFailed):
+            await coord._async_update_data()
+        self.assertEqual(self.calls, [("stats", "session")])
+
+    async def test_action_waits_for_in_flight_poll_before_invalidating(self) -> None:
+        coord = self._make_coordinator()
+        started = asyncio.Event()
+        release = asyncio.Event()
+        orig_stats = self._fake_stats
+
+        async def blocking_stats(hass, connection, scope="session"):
+            if scope == "session":
+                started.set()
+                await release.wait()
+            return await orig_stats(hass, connection, scope)
+
+        coord_module.async_fetch_stats = blocking_stats
+
+        class FakeResp:
+            status = 200
+            request_info = None
+            history = ()
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def raise_for_status(self) -> None:
+                pass
+
+        class FakeSession:
+            def post(self_, url, **kwargs):
+                return FakeResp()
+
+        orig_session = coord_module.async_get_clientsession
+        coord_module.async_get_clientsession = lambda hass: FakeSession()
+        self.addCleanup(
+            setattr,
+            coord_module,
+            "async_get_clientsession",
+            orig_session,
+        )
+
+        poll = asyncio.create_task(coord._async_update_data())
+        await started.wait()
+        post = asyncio.create_task(coord.async_post("/admin/api/reload"))
+        await asyncio.sleep(0)
+        self.assertFalse(post.done())
+        release.set()
+        await asyncio.gather(poll, post)
+        self.assertEqual(coord._alltime_fetched_at, float("-inf"))
+        self.assertEqual(coord._models_fetched_at, float("-inf"))
+
 
 class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
     async def test_redacts_secrets(self) -> None:
@@ -1289,6 +1407,19 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["step_id"], "user")
         self.assertEqual(self.calls, [])
 
+    async def test_user_step_duplicate_aborts(self) -> None:
+        self.hass.config_entries.async_entry_for_domain_unique_id = (
+            lambda domain, uid: types.SimpleNamespace(entry_id="other")
+        )
+        flow = self._make_flow()
+        abort_flow = sys.modules["homeassistant.config_entries"].AbortFlow
+        with self.assertRaises(abort_flow) as ctx:
+            await flow.async_step_user(
+                {"host": "h", "port": 8000, "api_key": "k"}
+            )
+        self.assertEqual(ctx.exception.reason, "already_configured")
+        self.assertEqual(self.calls, [])
+
     async def test_reconfigure_missing_entry_aborts(self) -> None:
         flow = self._make_flow(entry_id="missing")
         result = await flow.async_step_reconfigure()
@@ -1364,11 +1495,14 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         result = await flow.async_step_reconfigure(
             {"host": "10.0.0.9", "port": 8000, "api_key": "k9"}
         )
-        self.assertEqual(result["type"], "update_abort")
+        self.assertEqual(result["type"], "abort")
         self.assertEqual(result["reason"], "reconfigure_successful")
-        self.assertEqual(result["data"]["host"], "10.0.0.9")
+        _, update = flow._updates[-1]
+        self.assertEqual(update["data"]["host"], "10.0.0.9")
+        self.assertEqual(update["unique_id"], "10.0.0.9:8000")
+        self.assertEqual(update["title"], "10.0.0.9:8000")
         # Reconfigure clears the text-entity override, keeps other options.
-        self.assertEqual(result["options"], {"update_interval": 30})
+        self.assertEqual(update["options"], {"update_interval": 30})
 
     async def test_reconfigure_new_ha_first_call_none(self) -> None:
         flow = self._make_flow()
@@ -1383,9 +1517,10 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         result = await flow.async_step_reconfigure(
             {"host": "new.local:8443", "port": 9000, "api_key": "k"}
         )
-        self.assertEqual(result["type"], "update_abort")
-        self.assertEqual(result["data"]["host"], "new.local")
-        self.assertEqual(result["data"]["port"], 8443)
+        self.assertEqual(result["type"], "abort")
+        _, update = flow._updates[-1]
+        self.assertEqual(update["data"]["host"], "new.local")
+        self.assertEqual(update["data"]["port"], 8443)
         self.assertEqual(
             self.calls, [("new.local", 8443, "k", False, True)]
         )
@@ -1404,10 +1539,13 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         result = await flow.async_step_reauth_confirm(
             {"host": "192.168.1.70", "port": 8000, "api_key": "new"}
         )
-        self.assertEqual(result["type"], "update_abort")
+        self.assertEqual(result["type"], "abort")
         self.assertEqual(result["reason"], "reauth_successful")
-        self.assertEqual(result["data"]["api_key"], "new")
-        self.assertTrue(result["data"]["verify_ssl"])
+        _, update = flow._updates[-1]
+        self.assertEqual(update["data"]["api_key"], "new")
+        self.assertTrue(update["data"]["verify_ssl"])
+        self.assertEqual(update["unique_id"], "192.168.1.70:8000")
+        self.assertEqual(update["title"], "192.168.1.70:8000")
 
     async def test_reauth_preserves_configured_chat_model(self) -> None:
         flow = self._make_flow()
@@ -1416,8 +1554,10 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         result = await flow.async_step_reauth_confirm(
             {"host": "192.168.1.70", "port": 8000, "api_key": "new"}
         )
-        self.assertEqual(result["data"]["chat_model"], "data-model")
-        self.assertNotIn("options", result)
+        self.assertEqual(result["type"], "abort")
+        _, update = flow._updates[-1]
+        self.assertEqual(update["data"]["chat_model"], "data-model")
+        self.assertNotIn("options", update)
 
     async def test_reauth_confirm_invalid_auth_shows_errors(self) -> None:
         self.fetch_error = sys.modules["aiohttp"].ClientResponseError(status=401)
@@ -1437,6 +1577,7 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["type"], "form")
         self.assertEqual(result["step_id"], "reauth_confirm")
         self.assertEqual(result["errors"], {"base": "invalid_host"})
+        self.assertEqual(result["data_schema"]["suggested"]["api_key"], "")
         self.assertEqual(self.calls, [])
 
     async def test_reauth_confirm_cannot_connect_shows_error(self) -> None:
@@ -1735,6 +1876,8 @@ class NumberEntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ent.native_value, 7)
         self.assertEqual(coord.refresh_calls, 1)
         self.assertEqual(len(self.writes), 1)
+        ent._handle_coordinator_update()
+        self.assertEqual(len(self.writes), 1)
 
 
     async def test_loaded_number_wiring(self) -> None:
@@ -1773,6 +1916,14 @@ class AsyncPostTests(unittest.IsolatedAsyncioTestCase):
         test_case = self
 
         class FakeResp:
+            request_info = None
+            history = ()
+
+            def __init__(self) -> None:
+                self.status = {"401": 401, "500": 500, "302": 302}.get(
+                    test_case.mode, 200
+                )
+
             async def __aenter__(self):
                 return self
 
@@ -1780,10 +1931,10 @@ class AsyncPostTests(unittest.IsolatedAsyncioTestCase):
                 return False
 
             def raise_for_status(self) -> None:
-                if test_case.mode == "401":
-                    raise sys.modules["aiohttp"].ClientResponseError(status=401)
-                if test_case.mode == "500":
-                    raise sys.modules["aiohttp"].ClientResponseError(status=500)
+                if test_case.mode in ("401", "500"):
+                    raise sys.modules["aiohttp"].ClientResponseError(
+                        status=self.status
+                    )
 
         class FakeSession:
             def post(self_, url, **kwargs):
@@ -1822,10 +1973,21 @@ class AsyncPostTests(unittest.IsolatedAsyncioTestCase):
         url, kwargs = self.post_calls[-1]
         self.assertTrue(url.startswith("https://h:8443/"))
         self.assertIs(kwargs["ssl"], False)
+        self.assertIs(kwargs["allow_redirects"], False)
         self.assertEqual(kwargs["timeout"].total, 30)
         # Successful action invalidates throttled endpoints for next refresh.
         self.assertEqual(coord._alltime_fetched_at, float("-inf"))
         self.assertEqual(coord._models_fetched_at, float("-inf"))
+
+    async def test_post_redirect_error(self) -> None:
+        coord = self._make_coord(use_https=False)
+        self.mode = "302"
+        error = sys.modules["homeassistant.exceptions"].HomeAssistantError
+        with self.assertRaises(error) as ctx:
+            await coord.async_post("/admin/api/reload")
+        self.assertIn("oMLX action failed (HTTP 302)", str(ctx.exception))
+        self.assertNotEqual(coord._alltime_fetched_at, float("-inf"))
+        self.assertNotEqual(coord._models_fetched_at, float("-inf"))
 
     async def test_post_auth_error(self) -> None:
         coord = self._make_coord(use_https=False)
@@ -2190,6 +2352,35 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(messages[0]["role"], "tool")
         self.assertEqual(json.loads(messages[0]["content"]), {"state": "on"})
 
+    async def test_tool_result_error_flag_forwarded(self) -> None:
+        result = self.llm_types.ToolResult(data={"state": "off"}, error=True)
+        chat_log = types.SimpleNamespace(
+            content=[
+                self.content_types.ToolResultContent(
+                    agent_id="a1",
+                    tool_call_id="call-1",
+                    tool_name="light.turn_on",
+                    result=result,
+                ),
+                self.content_types.ToolResultContent(
+                    agent_id="a1",
+                    tool_call_id="call-2",
+                    tool_name="light.turn_on",
+                    result=self.llm_types.ToolResult(
+                        data={"error": "denied"}, error=True
+                    ),
+                ),
+            ]
+        )
+        messages = await self.conv._messages_from_chat_log(chat_log)
+        self.assertEqual(
+            json.loads(messages[0]["content"]),
+            {"state": "off", "error": True},
+        )
+        self.assertEqual(
+            json.loads(messages[1]["content"]), {"error": "denied"}
+        )
+
     async def test_converse_error_returns_error_result(self) -> None:
         class FakeCoordinator:
             def conversation_model(self):
@@ -2297,6 +2488,32 @@ class ConversationEntityTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertNotIn("description", minimal["function"])
 
+    def test_format_tool_voluptuous_fallback(self) -> None:
+        calls: list[tuple] = []
+        schema = object()
+
+        def convert(parameters, custom_serializer=None):
+            calls.append((parameters, custom_serializer))
+            return {"type": "object", "oneOf": [{}], "properties": {}}
+
+        orig_probatio = self.conv.probatio
+        orig_convert = self.conv._convert_schema
+        self.conv.probatio = None
+        self.conv._convert_schema = convert
+        self.addCleanup(setattr, self.conv, "probatio", orig_probatio)
+        self.addCleanup(
+            setattr, self.conv, "_convert_schema", orig_convert
+        )
+        formatted = self.conv._format_tool(
+            types.SimpleNamespace(
+                name="ping", description="Ping", parameters=schema
+            ),
+            "serializer",
+        )
+        self.assertEqual(calls, [(schema, "serializer")])
+        self.assertEqual(formatted["function"]["name"], "ping")
+        self.assertNotIn("oneOf", formatted["function"]["parameters"])
+
     async def test_user_attachments_filter_non_image_and_blank_content(
         self,
     ) -> None:
@@ -2358,6 +2575,7 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.post_calls: list[tuple] = []
         self.mode = "ok"
+        self.content_type = "text/event-stream"
         self.lines: list[bytes] = []
         test_case = self
 
@@ -2377,6 +2595,12 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
         class FakeResp:
             def __init__(self) -> None:
                 self.content = FakeContent()
+                self.status = {"401": 401, "500": 500, "302": 302}.get(
+                    test_case.mode, 200
+                )
+                self.content_type = test_case.content_type
+                self.request_info = None
+                self.history = ()
 
             async def __aenter__(self):
                 return self
@@ -2385,10 +2609,10 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
                 return False
 
             def raise_for_status(self) -> None:
-                if test_case.mode == "401":
-                    raise sys.modules["aiohttp"].ClientResponseError(status=401)
-                if test_case.mode == "500":
-                    raise sys.modules["aiohttp"].ClientResponseError(status=500)
+                if test_case.mode in ("401", "500"):
+                    raise sys.modules["aiohttp"].ClientResponseError(
+                        status=self.status
+                    )
 
         class FakeSession:
             def post(self_, url, **kwargs):
@@ -2431,10 +2655,12 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
         url, kwargs = self.post_calls[-1]
         self.assertTrue(url.startswith("https://h:8443/v1/chat/completions"))
         self.assertIs(kwargs["ssl"], False)
+        self.assertIs(kwargs["allow_redirects"], False)
         self.assertEqual(kwargs["timeout"].total, 120)
         self.assertEqual(kwargs["json"]["model"], "m1")
         self.assertTrue(kwargs["json"]["stream"])
         self.assertIn("tools", kwargs["json"])
+        self.assertEqual(deltas[0], {"role": "assistant"})
         contents = [d.get("content") for d in deltas if d.get("content")]
         self.assertEqual(contents, ["Hel", "lo"])
         tool_calls = [tc for d in deltas for tc in d.get("tool_calls") or []]
@@ -2454,7 +2680,9 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
             delta
             async for delta in coord.async_chat_stream("m1", [], [])
         ]
-        self.assertEqual(deltas, [{"content": "real"}])
+        self.assertEqual(
+            deltas, [{"role": "assistant"}, {"content": "real"}]
+        )
 
     async def test_stream_ignores_malformed_chunks(self) -> None:
         self.lines = [
@@ -2495,7 +2723,12 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
             async for delta in coord.async_chat_stream("m1", [], [])
         ]
         self.assertEqual(
-            deltas, [{"thinking_content": " thinking"}, {"content": "Hi"}]
+            deltas,
+            [
+                {"role": "assistant"},
+                {"thinking_content": " thinking"},
+                {"content": "Hi"},
+            ],
         )
 
     async def test_stream_auth_error(self) -> None:
@@ -2524,6 +2757,24 @@ class ChatCompletionTests(unittest.IsolatedAsyncioTestCase):
             async for _ in coord.async_chat_stream("m1", [], []):
                 pass
         self.assertIn("oMLX chat failed (HTTP 500)", str(ctx.exception))
+
+    async def test_stream_redirect_error(self) -> None:
+        coord = self._make_coord()
+        self.mode = "302"
+        error = sys.modules["homeassistant.exceptions"].HomeAssistantError
+        with self.assertRaises(error) as ctx:
+            async for _ in coord.async_chat_stream("m1", [], []):
+                pass
+        self.assertIn("oMLX chat failed (HTTP 302)", str(ctx.exception))
+
+    async def test_stream_unexpected_content_type_error(self) -> None:
+        coord = self._make_coord()
+        self.content_type = "text/html"
+        error = sys.modules["homeassistant.exceptions"].HomeAssistantError
+        with self.assertRaises(error) as ctx:
+            async for _ in coord.async_chat_stream("m1", [], []):
+                pass
+        self.assertIn("Unexpected response", str(ctx.exception))
 
     async def test_stream_parallel_tool_calls_and_end_flush(self) -> None:
         self.lines = [
@@ -2641,6 +2892,12 @@ class FetchJsonTests(unittest.IsolatedAsyncioTestCase):
         test_case = self
 
         class FakeResp:
+            request_info = None
+            history = ()
+
+            def __init__(self) -> None:
+                self.status = {"401": 401, "302": 302}.get(test_case.mode, 200)
+
             async def __aenter__(self):
                 return self
 
@@ -2649,7 +2906,9 @@ class FetchJsonTests(unittest.IsolatedAsyncioTestCase):
 
             def raise_for_status(self) -> None:
                 if test_case.mode == "401":
-                    raise sys.modules["aiohttp"].ClientResponseError(status=401)
+                    raise sys.modules["aiohttp"].ClientResponseError(
+                        status=self.status
+                    )
 
             async def json(self, content_type=None):
                 return test_case.payload
@@ -2675,6 +2934,7 @@ class FetchJsonTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(url, "https://h:8443/admin/api/models")
         self.assertEqual(kwargs["headers"], {"Authorization": "Bearer secret"})
         self.assertIs(kwargs["ssl"], False)
+        self.assertIs(kwargs["allow_redirects"], False)
         self.assertEqual(kwargs["timeout"].total, coord_module.REQUEST_TIMEOUT)
 
     async def test_stats_ipv6_no_auth_no_ssl_kwarg(self) -> None:
@@ -2711,6 +2971,13 @@ class FetchJsonTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(sys.modules["aiohttp"].ClientResponseError) as ctx:
             await coord_module.async_fetch_json(object(), conn, "/x")
         self.assertEqual(ctx.exception.status, 401)
+
+    async def test_redirect_error_propagates(self) -> None:
+        self.mode = "302"
+        conn = coord_module._Connection("h", 8000, "k", False, True, "")
+        with self.assertRaises(sys.modules["aiohttp"].ClientResponseError) as ctx:
+            await coord_module.async_fetch_json(object(), conn, "/x")
+        self.assertEqual(ctx.exception.status, 302)
 
 
 class SelectEntityTests(unittest.IsolatedAsyncioTestCase):
@@ -2772,6 +3039,9 @@ class SelectEntityTests(unittest.IsolatedAsyncioTestCase):
         await ent.async_select_option("auto")
         self.assertEqual(coord.chat_model, "")
         self.assertEqual(ent.current_option, "auto")
+        self.assertEqual(len(self.writes), 2)
+        ent._handle_coordinator_update()
+        self.assertEqual(len(self.writes), 2)
 
     def test_dedup_skips_unchanged_writes(self) -> None:
         ent, coord = self._make(
@@ -3018,6 +3288,7 @@ class IntegrationInitTests(unittest.IsolatedAsyncioTestCase):
             await self.init.async_setup_entry(hass, entry)
         self.assertEqual(hass.data, {})
         self.assertEqual(shutdown, [1])
+        self.assertEqual(self.unloaded, [(entry, self.init.PLATFORMS)])
 
     async def test_unload_last_entry_clears_domain_data(self) -> None:
         hass = self._fake_hass(unload_result=True)

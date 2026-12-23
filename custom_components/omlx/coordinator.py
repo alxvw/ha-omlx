@@ -139,6 +139,18 @@ def _ssl_kwargs(use_https: bool, verify_ssl: bool) -> dict[str, Any]:
     return {"ssl": False} if use_https and not verify_ssl else {}
 
 
+def _check_response_status(response: Any) -> None:
+    """Raise on HTTP errors, including redirects disabled via allow_redirects=False."""
+    if 300 <= response.status < 400:
+        raise aiohttp.ClientResponseError(
+            getattr(response, "request_info", None),
+            getattr(response, "history", ()),
+            status=response.status,
+            message="Unexpected redirect from oMLX",
+        )
+    response.raise_for_status()
+
+
 async def async_fetch_json(
     hass: HomeAssistant,
     connection: _Connection,
@@ -157,7 +169,7 @@ async def async_fetch_json(
         allow_redirects=False,
         **ssl_kwargs,
     ) as response:
-        response.raise_for_status()
+        _check_response_status(response)
         data = await response.json(content_type=None)
 
     if not isinstance(data, dict):
@@ -449,7 +461,7 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 allow_redirects=False,
                 **ssl_kwargs,
             ) as response:
-                response.raise_for_status()
+                _check_response_status(response)
         except (aiohttp.ClientError, TimeoutError) as err:
             raise HomeAssistantError(
                 _request_error_message(err, "oMLX action failed")
@@ -530,7 +542,13 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 allow_redirects=False,
                 **ssl_kwargs,
             ) as response:
-                response.raise_for_status()
+                _check_response_status(response)
+                if response.content_type != "text/event-stream":
+                    raise HomeAssistantError(
+                        "Unexpected response from oMLX chat"
+                    )
+                # HA's delta consumers start an assistant message only on this marker.
+                yield {"role": "assistant"}
                 fragments: dict[int, dict[str, Any]] = {}
                 async for line in response.content:
                     if not line.startswith(b"data:"):
@@ -644,7 +662,8 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Cache device info once fetched, stripping the owner hash."""
         if not self._fetch_failed("Device info", result):
             result.pop("owner_hash", None)
-            self._device_info_data = result
+            if result:
+                self._device_info_data = result
         self._device_info_fetched_at = now
 
     def _store_models(self, result: Any, now: float) -> None:
@@ -710,7 +729,8 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 section_data = result.get(section)
                 if isinstance(section_data, dict) and key in section_data:
                     filtered.setdefault(section, {})[key] = section_data[key]
-            self._settings_data = filtered
+            if filtered:
+                self._settings_data = filtered
         self._settings_fetched_at = now
 
     @staticmethod
@@ -779,25 +799,35 @@ class OMLXDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         by_label = dict(zip((label for label, _ in fetches), results, strict=True))
 
-        session_result = by_label["session"]
-        if isinstance(session_result, BaseException):
-            self._raise_fetch_error(session_result)
-        data = session_result
+        # Propagate cancellation/auth from any endpoint before storing.
+        for result in results:
+            if isinstance(result, asyncio.CancelledError):
+                raise result
+        for result in results:
+            if isinstance(result, BaseException):
+                self._raise_if_auth_failed(result)
 
-        self._derive_loaded_and_phases(data)
+        # Store throttled results even if the session fetch fails so
+        # failure probes do not refetch endpoints that already succeeded.
         if device_due:
             self._store_device_info(by_label["device"], now)
         if models_due:
             self._store_models(by_label["models"], now)
-        if alltime_due:
-            self._store_alltime(by_label["alltime"], now)
-
         # Today's usage aggregates and read-only settings: same 5-minute
         # cadence as all-time stats; failures keep previous data.
         if usage_due:
             self._store_usage(by_label["usage"], now)
         if settings_due:
             self._store_settings(by_label["settings"], now)
+        if alltime_due:
+            self._store_alltime(by_label["alltime"], now)
+
+        session_result = by_label["session"]
+        if isinstance(session_result, BaseException):
+            self._raise_fetch_error(session_result)
+        data = session_result
+
+        self._derive_loaded_and_phases(data)
 
         if self._consecutive_failures:
             self._reset_failure_state()

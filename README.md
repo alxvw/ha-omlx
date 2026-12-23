@@ -31,7 +31,7 @@ Last tested against **oMLX 0.8.7** (Dec 2026). Requires
   **Settings → Voice assistants → Expose entities** and the agent can
   control them.
 - Image attachments are sent to the model; non-image files are skipped
-  and images are capped at 20 MB.
+  and images are capped at 20 MiB.
 - The chat model can be changed at runtime from the device page (see
   entity list below); no reconfiguration needed.
 
@@ -69,7 +69,7 @@ Last tested against **oMLX 0.8.7** (Dec 2026). Requires
 
    | Field | Default | Notes |
    |---|---|---|
-   | Host | `127.0.0.1` | Name, IP, URL, or `host:port` — pasted forms are accepted |
+   | Host | `127.0.0.1` | Name, IP, URL, or `host:port` — pasted forms are accepted (URL paths are ignored) |
    | Port | `8000` | |
    | API key | _(empty)_ | The oMLX **main** API key; leave empty if authentication is disabled |
    | Use HTTPS | off | Only when oMLX sits behind a TLS-terminating proxy |
@@ -82,7 +82,11 @@ Notes:
 
 - Pasting `http(s)://` in the Host field also sets **Use HTTPS**; a pasted
   `host:port` wins over the Port field only when that field was left
-  untouched (default during setup, stored/suggested port during Reconfigure).
+  untouched (default during setup, stored/suggested port during Reconfigure
+  and re-authentication).
+- Only the scheme, host, and port are taken from a pasted URL; any path
+  prefix (for example `/omlx`) is ignored, so oMLX must be reachable at the
+  server root.
 - The admin endpoints require the **main** API key. Sub-keys are rejected
   with HTTP 401 (verified live, Dec 2026); wrong or missing keys behave
   the same way.
